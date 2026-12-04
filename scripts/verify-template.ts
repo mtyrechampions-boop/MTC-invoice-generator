@@ -30,25 +30,60 @@ function arg(name: string, fallback: string): string {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : fallback;
 }
 
-/** The model that reproduces the blank supplied template. */
-function blankTemplateModel(): InvoiceRenderModel {
+/**
+ * The model that reproduces the supplied template.
+ *
+ * It is the template's OWN worked example, not a blank page: the 3 December
+ * document ships with a filled line, so diffing against it checks the data
+ * cells, the alignment of money in them and the totals block -- all the places
+ * a column-width error actually shows -- rather than only the letterhead.
+ *
+ * Every value below is transcribed from the document:
+ *
+ *   invoice #122601, dated 03/12/2026
+ *   HV220ZJ, Ford Transit
+ *   Lastmile courier ltd
+ *   New Tyre | 235/65r16c + Mobile Tyre Callout | 1 | 166.67 | 20.00% | 166.67 | 200.00
+ *   TOTAL AMOUNT 200.00, BALANCE PAID 200.00, BALANCE DUE 0.00
+ *
+ * The VAT figure is the engine's, not a hand-typed 33.33, so this doubles as a
+ * check that the arithmetic agrees with the business's own example.
+ */
+function suppliedTemplateModel(): InvoiceRenderModel {
+  const valuePence = 16_667;
+  const vatPence = 3_333; // 166.67 x 20% = 33.334, rounded to the penny.
+  const grossPence = valuePence + vatPence; // 200.00, as printed.
   return {
-    invoiceNumber: 1020,
-    invoiceDateISO: '2026-08-10T00:00:00.000Z',
+    invoiceNumber: 122601,
+    invoiceDateISO: '2026-12-03T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
-    vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
-    customer: { name: '', address: '' },
-    items: [],
-    totalAmountPence: 0,
-    amountPaidPence: 0,
+    vehicle: { registrationNumber: 'HV220ZJ', vehicleModel: 'Ford Transit', colour: '' },
+    customer: { name: 'Lastmile courier ltd', address: '' },
+    items: [
+      {
+        partNumber: 'New Tyre',
+        description: '235/65r16c + Mobile Tyre Callout',
+        quantity: '1',
+        pricePence: valuePence,
+        valuePence,
+        grossPence,
+        vatRateBasisPoints: 2000,
+        vatPence,
+      },
+    ],
+    totalAmountPence: grossPence,
+    totalValuePence: valuePence,
+    totalVatPence: vatPence,
+    amountPaidPence: grossPence,
     balanceDuePence: 0,
-    status: 'draft',
-    calculationRuleId: 'gross-equals-value',
+    status: 'finalised',
+    calculationRuleId: 'gross-is-value-plus-line-vat',
+    showsVat: true,
   };
 }
 
 async function screenshotTemplate(outPath: string): Promise<void> {
-  const html = await renderInvoiceHtml(blankTemplateModel());
+  const html = await renderInvoiceHtml(suppliedTemplateModel());
   const browser = await chromium.launch({ args: ['--font-render-hinting=none'] });
   try {
     const context = await browser.newContext({

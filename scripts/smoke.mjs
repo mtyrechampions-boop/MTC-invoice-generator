@@ -8,6 +8,7 @@
  * -- which the unit tests, driving route handlers directly, cannot.
  */
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { ensureVerifyBuild, verifyServerEnv } from './lib/verify-build.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 
@@ -38,6 +39,17 @@ await new Promise((resolve, reject) => {
   probe.listen(PORT);
 });
 
+/**
+ * Build first, into .next-verify.
+ *
+ * Never into .next: that directory belongs to `next dev`, and a build landing
+ * there leaves an open dev server serving a stylesheet that no longer exists,
+ * which is what made the dashboard lose its styling. It also means this script
+ * no longer depends on someone having run `npm run build` first, so it cannot
+ * run against a stale or half-written build.
+ */
+await ensureVerifyBuild();
+
 const rs = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
 const uri = rs.getUri();
 console.log('SMOKE mongo', uri);
@@ -50,6 +62,25 @@ const env = {
   APP_URL: `http://127.0.0.1:${PORT}`,
   PORT: String(PORT),
   NODE_ENV: 'production',
+  NEXT_DIST_DIR: '.next-verify',
+  /**
+   * Cloudinary is deliberately switched off for the smoke run.
+   *
+   * `next start` loads .env.local itself, so without these three lines the
+   * throwaway invoices this script finalises are uploaded into the real
+   * Cloudinary account -- which is exactly what happened before this was added,
+   * and it left seven orphaned #1021 assets behind. The database is in memory
+   * and vanishes, so nothing in the account would ever reference them again.
+   *
+   * Switching it off also makes this the more valuable test: it exercises the
+   * database storage path, which is what production falls back to when
+   * Cloudinary is unavailable, and the download must be correct there too. The
+   * real Cloudinary round trip is covered by `npm run verify:cloudinary`, which
+   * uploads one disposable asset and deletes it again.
+   */
+  CLOUDINARY_CLOUD_NAME: '',
+  CLOUDINARY_API_KEY: '',
+  CLOUDINARY_API_SECRET: '',
 };
 
 const server = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['next', 'start', '-p', String(PORT)], {
@@ -171,26 +202,48 @@ try {
   const items = Array.isArray(figures.items) ? figures.items : [];
   const grossSum = items.reduce((sum, i) => sum + i.grossPence, 0);
   const valueSum = items.reduce((sum, i) => sum + i.valuePence, 0);
-  const expected = { total: 25085, grossSum: 25085, valueSum: 25085, paid: 10000, balance: 15085 };
+  const vatSum = items.reduce((sum, i) => sum + i.vatPence, 0);
+  /**
+   * The figures the smoke draft must produce under the VAT rule.
+   *
+   * Value is 250.85 and every line is at the default 20%, so VAT is 50.17 and
+   * the invoice totals 301.02. These are written out rather than computed from
+   * the response, because a check that recomputes what it is checking passes
+   * whatever the application does.
+   */
+  const expected = {
+    total: 30102,
+    grossSum: 30102,
+    valueSum: 25085,
+    vatSum: 5017,
+    totalVat: 5017,
+    paid: 10000,
+    balance: 20102,
+  };
   const actual = {
     total: figures.totalAmountPence,
     grossSum,
     valueSum,
+    vatSum,
+    totalVat: figures.totalVatPence,
     paid: figures.amountPaidPence,
     balance: figures.balanceDuePence,
   };
-  // Per line, Gross must equal Value.
-  const linesOk = items.length === 2 && items.every((i) => i.grossPence === i.valuePence);
+  // Per line, Gross must be Value plus the line's own rounded VAT -- the
+  // identity the printed table has to satisfy column by column.
+  const linesOk =
+    items.length === 2 &&
+    items.every((i) => i.grossPence === i.valuePence + i.vatPence && i.vatRateBasisPoints === 2000);
   if (!linesOk) {
     failures += 1;
-    console.log('SMOKE FAIL per-line Gross does not equal Value');
+    console.log('SMOKE FAIL per-line Gross is not Value + VAT at the line rate');
   } else {
-    console.log('SMOKE PASS per-line Gross equals Value on every line');
+    console.log('SMOKE PASS per-line Gross = Value + VAT on every line, at the line rate');
   }
   const figuresOk = Object.keys(expected).every((k) => actual[k] === expected[k]);
   if (!figuresOk) failures += 1;
   console.log(
-    `SMOKE ${figuresOk ? 'PASS' : 'FAIL'} figures total=${actual.total} grossSum=${actual.grossSum} valueSum=${actual.valueSum} paid=${actual.paid} balance=${actual.balance}`,
+    `SMOKE ${figuresOk ? 'PASS' : 'FAIL'} figures total=${actual.total} grossSum=${actual.grossSum} valueSum=${actual.valueSum} vatSum=${actual.vatSum} totalVat=${actual.totalVat} paid=${actual.paid} balance=${actual.balance}`,
   );
 
   // The PDF must exist and be a real PDF.
@@ -199,6 +252,65 @@ try {
   const pdfOk = pdf.ok && bytes.subarray(0, 5).toString() === '%PDF-' && bytes.length > 10_000;
   if (!pdfOk) failures += 1;
   console.log(`SMOKE ${pdfOk ? 'PASS' : 'FAIL'} pdf -> ${pdf.status} ${bytes.length} bytes`);
+
+  /**
+   * The download contract, checked over real HTTP rather than in a unit test.
+   *
+   * This is the bug that started all this: the browser saved the file as
+   * `invoice-1022-6b125d96...` with no extension, so Windows had nothing to open
+   * it with. The fix has to hold at the wire, so the assertions are the things
+   * the browser actually reads -- the type, the filename in the disposition, and
+   * the first five bytes -- plus the negatives, because an endpoint that returns
+   * a JSON error with a 200 would otherwise look like a pass.
+   */
+  const dl = await fetch(`${ORIGIN}/api/invoices/${id}/download`, { headers: { cookie } });
+  const dlBytes = dl.ok ? Buffer.from(await dl.arrayBuffer()) : Buffer.alloc(0);
+  const type = dl.headers.get('content-type') ?? '';
+  const disp = dl.headers.get('content-disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disp)?.[1] ?? '';
+  const head = dlBytes.subarray(0, 5).toString();
+  const dlChecks = {
+    status: dl.status === 200,
+    'content-type': type.startsWith('application/pdf'),
+    attachment: disp.startsWith('attachment;'),
+    'filename ends .pdf': filename.toLowerCase().endsWith('.pdf'),
+    'filename has the number': filename.includes(String(issued.invoiceNumber)),
+    '%PDF- signature': head === '%PDF-',
+    'not html or json': !/^(\{|<)/.test(dlBytes.subarray(0, 1).toString()),
+    'not empty': dlBytes.length > 10_000,
+    // Deliberately no content-length assertion. The route sets the header (the
+    // unit tests check it on the response object), but `next start` sends the
+    // body chunked and drops it, so it arrives as null over the wire. That is
+    // normal HTTP and browsers handle it; asserting on it here would fail for a
+    // reason that has nothing to do with the download being correct. The body is
+    // checked by its signature and its length instead.
+    'not cached': (dl.headers.get('cache-control') ?? '').includes('no-store'),
+    nosniff: dl.headers.get('x-content-type-options') === 'nosniff',
+  };
+  for (const [name, ok] of Object.entries(dlChecks)) {
+    if (!ok) failures += 1;
+    console.log(`SMOKE ${ok ? 'PASS' : 'FAIL'} download ${name}`);
+  }
+  console.log(
+    `SMOKE      download filename=${filename || '(none)'} type=${type || '(none)'} content-length=${dl.headers.get('content-length')} body=${dlBytes.length} encoding=${dl.headers.get('content-encoding')}`,
+  );
+
+  // Preview is the same bytes with a different disposition, and nothing else.
+  const prev = await fetch(`${ORIGIN}/api/invoices/${id}/pdf?inline=1`, { headers: { cookie } });
+  const prevBytes = prev.ok ? Buffer.from(await prev.arrayBuffer()) : Buffer.alloc(0);
+  const prevOk =
+    prev.status === 200 &&
+    (prev.headers.get('content-disposition') ?? '').startsWith('inline;') &&
+    (prev.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+    prevBytes.equals(dlBytes);
+  if (!prevOk) failures += 1;
+  console.log(`SMOKE ${prevOk ? 'PASS' : 'FAIL'} preview is inline and byte-identical to the download`);
+
+  // An unauthenticated download must not hand out a customer's invoice.
+  const anonDl = await fetch(`${ORIGIN}/api/invoices/${id}/download`);
+  const anonOk = anonDl.status === 401 || anonDl.status === 403;
+  if (!anonOk) failures += 1;
+  console.log(`SMOKE ${anonOk ? 'PASS' : 'FAIL'} anonymous download -> ${anonDl.status}`);
 
   // A draft that stays a draft, so the editor route has a live target.
   const draft2 = await fetch(ORIGIN + '/api/invoices', {

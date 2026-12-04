@@ -46,3 +46,18 @@ export function formatDateTime(date: Date | string): string {
 export function pdfFilename(invoiceNumber: number): string {
   return `MTC-Invoice-${invoiceNumber}.pdf`;
 }
+
+/**
+ * A file size a person can read at a glance.
+ *
+ * Binary units (1 KB here means 1024 bytes), because that is what the operating
+ * system will say when they look at the downloaded file, and a figure that
+ * disagrees with the file manager invites a bug report.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb < 10 ? 1 : 0)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}

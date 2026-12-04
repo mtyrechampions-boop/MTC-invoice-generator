@@ -54,11 +54,22 @@ describe('creating a draft', () => {
     expect(invoice!.customerDetails!.name).toBe('A Customer Ltd.');
     expect(invoice!.vehicleDetails!.registrationNumber).toBe('AB12 CDE');
 
-    // 4 x 55.00 = 220.00, plus 1 x 20.00 = 240.00
+    /**
+     * 4 x 55.00 = 220.00 and 1 x 20.00 = 20.00, so 240.00 of Value; at the
+     * default 20% that is 48.00 of VAT and 288.00 to pay.
+     *
+     * The per-line VAT is asserted too, because it is the figure printed on the
+     * line and the one that must add to the Gross beside it.
+     */
     expect(invoice!.items).toHaveLength(2);
     expect(invoice!.items[0]!.valuePence).toBe(22_000);
-    expect(invoice!.totalAmountPence).toBe(24_000);
-    expect(invoice!.balanceDuePence).toBe(24_000);
+    expect(invoice!.items[0]!.vatRateBasisPoints).toBe(2000);
+    expect(invoice!.items[0]!.vatPence).toBe(4_400);
+    expect(invoice!.items[0]!.grossPence).toBe(26_400);
+    expect(invoice!.totalValuePence).toBe(24_000);
+    expect(invoice!.totalVatPence).toBe(4_800);
+    expect(invoice!.totalAmountPence).toBe(28_800);
+    expect(invoice!.balanceDuePence).toBe(28_800);
 
     // No PDF until it is issued.
     expect(invoice!.pdfFileId).toBeNull();
@@ -134,9 +145,12 @@ describe('editing a draft', () => {
     expect(res.status).toBe(200);
 
     const invoice = await Invoice.findById(id).lean();
-    expect(invoice!.totalAmountPence).toBe(2_000);
+    // 2 x 10.00 = 20.00 of Value, plus 20% VAT = 4.00, so 24.00 to pay.
+    expect(invoice!.totalValuePence).toBe(2_000);
+    expect(invoice!.totalVatPence).toBe(400);
+    expect(invoice!.totalAmountPence).toBe(2_400);
     expect(invoice!.amountPaidPence).toBe(500);
-    expect(invoice!.balanceDuePence).toBe(1_500);
+    expect(invoice!.balanceDuePence).toBe(1_900);
     expect(invoice!.items).toHaveLength(1);
   });
 
@@ -204,9 +218,10 @@ describe('finalising', () => {
   });
 
   it('is enabled by the shipped configuration, with no confirmation step needed', async () => {
-    // The business has confirmed Gross = VALUE, so a fresh installation can issue
-    // invoices immediately. Note there is deliberately no confirmCalculationRule()
-    // call here: this is the out-of-the-box state.
+    // A fresh installation can issue invoices immediately: the shipped rule is
+    // the one the supplied template implies, and it ships confirmed. Note there
+    // is deliberately no confirmCalculationRule() call here -- this is the
+    // out-of-the-box state.
     await signInAs();
     const created = await createInvoice(jsonRequest('/api/invoices', draftPayload()));
     const { id } = await readJson<{ id: string }>(created);
@@ -220,17 +235,29 @@ describe('finalising', () => {
     const invoice = await Invoice.findById(id).lean();
     expect(invoice!.status).toBe('finalised');
     expect(invoice!.invoiceNumber).toBe(1021);
-    expect(invoice!.calculationRuleId).toBe('gross-equals-value');
+    expect(invoice!.calculationRuleId).toBe('gross-is-value-plus-line-vat');
 
-    // And the figures follow the confirmed rule: Gross = Value per line, total is
-    // the sum of Gross, tax is nil, balance is total - paid.
+    /**
+     * And the figures follow the shipped rule: each line's Gross is its Value
+     * plus its own rounded VAT, the total is the sum of the Gross column, and
+     * the balance is the total less what was paid.
+     *
+     * The first assertion is the one worth having: value + vat === gross on
+     * every line means the three columns printed side by side reconcile, which
+     * is what a customer or an inspector checks.
+     */
     for (const line of invoice!.items) {
-      expect(line.grossPence).toBe(line.valuePence);
+      expect(line.valuePence + line.vatPence).toBe(line.grossPence);
+      expect(line.vatRateBasisPoints).toBe(2000);
     }
     const grossSum = invoice!.items.reduce((sum, i) => sum + i.grossPence, 0);
+    const vatSum = invoice!.items.reduce((sum, i) => sum + i.vatPence, 0);
     expect(invoice!.totalAmountPence).toBe(grossSum);
-    expect(invoice!.totalTaxPence).toBe(0);
-    expect(invoice!.totalValuePence).toBe(invoice!.totalAmountPence);
+    expect(invoice!.totalVatPence).toBe(vatSum);
+    expect(invoice!.totalTaxPence).toBe(vatSum);
+    expect(invoice!.totalValuePence + invoice!.totalVatPence).toBe(
+      invoice!.totalAmountPence,
+    );
     expect(invoice!.balanceDuePence).toBe(
       invoice!.totalAmountPence - invoice!.amountPaidPence,
     );
@@ -382,11 +409,18 @@ describe('finalising', () => {
     );
     expect(edit.status).toBe(409);
 
+    // Deleting an issued invoice is a superadmin action (it soft-deletes, see
+    // tests/pdf-storage.test.ts), so an employee is refused outright.
     const remove = await deleteInvoice(
       jsonRequest(`/api/invoices/${id}`, undefined, 'DELETE'),
       ctx({ id }),
     );
-    expect(remove.status).toBe(409);
+    expect(remove.status).toBe(403);
+
+    // And the refusal left no mark on the record.
+    const afterRefusal = await Invoice.findById(id).lean();
+    expect(afterRefusal!.deletedAt).toBeNull();
+    expect(afterRefusal!.status).toBe('finalised');
 
     const untouched = await Invoice.findById(id).lean();
     expect(untouched!.amountPaidPence).toBe(0);
@@ -506,15 +540,19 @@ describe('live calculation endpoint', () => {
     expect(res.status).toBe(200);
 
     const figures = await readJson<{
-      items: Array<{ valuePence: number; grossPence: number }>;
+      items: Array<{ valuePence: number; grossPence: number; vatPence: number }>;
       totalAmountPence: number;
+      totalVatPence: number;
       balanceDuePence: number;
       ruleConfirmed: boolean;
     }>(res);
 
     expect(figures.items[0]!.valuePence).toBe(22_000);
-    expect(figures.totalAmountPence).toBe(24_000);
-    expect(figures.balanceDuePence).toBe(24_000);
+    expect(figures.items[0]!.vatPence).toBe(4_400);
+    expect(figures.items[0]!.grossPence).toBe(26_400);
+    expect(figures.totalVatPence).toBe(4_800);
+    expect(figures.totalAmountPence).toBe(28_800);
+    expect(figures.balanceDuePence).toBe(28_800);
     expect(figures.ruleConfirmed).toBe(false);
 
     const created = await createInvoice(jsonRequest('/api/invoices', draftPayload()));

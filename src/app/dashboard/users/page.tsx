@@ -59,15 +59,27 @@ export default async function UsersPage({
     ];
   }
 
-  const [total, docs, activeSuperadmins] = await Promise.all([
-    User.countDocuments(filter),
-    User.find(filter)
-      .sort({ createdAt: 1 })
-      .skip((query.page - 1) * query.pageSize)
-      .limit(query.pageSize)
-      .lean(),
-    User.countDocuments({ role: 'superadmin', isActive: true }),
-  ]);
+  /**
+   * The counts in the summary strip are counted, not derived from the page.
+   *
+   * `total` respects the current filter, because it drives the pagination. The
+   * other three are counts of the whole collection: a strip that changed every
+   * time you typed in the search box would be telling you about your filter, not
+   * about who can sign in.
+   */
+  const [total, docs, activeSuperadmins, allAccounts, activeAccounts, pendingPassword] =
+    await Promise.all([
+      User.countDocuments(filter),
+      User.find(filter)
+        .sort({ createdAt: 1 })
+        .skip((query.page - 1) * query.pageSize)
+        .limit(query.pageSize)
+        .lean(),
+      User.countDocuments({ role: 'superadmin', isActive: true }),
+      User.countDocuments({}),
+      User.countDocuments({ isActive: true }),
+      User.countDocuments({ mustChangePassword: true, isActive: true }),
+    ]);
 
   const sessionCounts = await Session.aggregate<{ _id: unknown; count: number }>([
     {
@@ -103,6 +115,20 @@ export default async function UsersPage({
           Who can sign in to the invoice generator, and what they are allowed to do.
         </p>
       </div>
+
+      <dl className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { label: 'Accounts', value: allAccounts },
+          { label: 'Active', value: activeAccounts },
+          { label: 'Administrators', value: activeSuperadmins },
+          { label: 'Awaiting a password change', value: pendingPassword },
+        ].map((stat) => (
+          <div key={stat.label} className="rounded-lg border border-border bg-card px-4 py-3">
+            <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+            <dd className="tnum mt-0.5 text-xl font-semibold tracking-tight">{stat.value}</dd>
+          </div>
+        ))}
+      </dl>
 
       <Card className="mb-4 overflow-hidden">
         <UserFilters search={search ?? ''} status={query.status} role={query.role} />

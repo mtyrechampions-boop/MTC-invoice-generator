@@ -60,7 +60,13 @@ export function ChangePasswordForm({ mustChange }: { mustChange: boolean }) {
 
   return (
     <Card>
-      <form onSubmit={submit}>
+      {/*
+        method="post" so a submit landing before hydration carries the current
+        and new passwords in a request body rather than as query parameters in
+        the URL, the browser history and the access logs. See the forms test in
+        tests/security.test.ts.
+      */}
+      <form method="post" onSubmit={submit}>
         <CardContent className="grid gap-3 pt-5">
           {mustChange && !done ? (
             <Alert tone="warning" title="Please choose your own password">

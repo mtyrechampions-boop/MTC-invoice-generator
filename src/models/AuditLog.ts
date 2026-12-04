@@ -20,6 +20,9 @@ export const AUDIT_ACTIONS = [
   'invoice.duplicate',
   'invoice.pdf-download',
   'invoice.pdf-regenerate',
+  'invoice.pdf-cleanup-failed',
+  'invoice.delete',
+  'invoice.restore',
   'settings.update',
   'settings.calculation-rule-confirm',
 ] as const;

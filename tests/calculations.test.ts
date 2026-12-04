@@ -108,28 +108,48 @@ describe('gross rules', () => {
     expect(r.totalAmountPence).toBe(18500);
   });
 
-  it('ships the rule the business confirmed: Gross = VALUE, no VAT', () => {
-    // Confirmed in writing on 3 December 2026. If this ever fails, the shipped
-    // default has drifted from the stated business rule, which would change
-    // what customers are billed.
-    expect(DEFAULT_CALCULATION_CONFIG.ruleId).toBe('gross-equals-value');
+  it('ships the rule the template implies: Gross = Value + VAT, per line', () => {
+    /**
+     * SUPERSEDES the no-VAT default.
+     *
+     * The business confirmed Gross = VALUE twice, in writing, and that was the
+     * shipped default until the template of 3 December 2026 arrived carrying
+     * `VAT NO.: 534278677`, a `Vat Rate` column and a worked line at 20.00%.
+     * A business that prints a VAT number on its invoices charges VAT.
+     *
+     * If this fails, the shipped default has drifted from the supplied
+     * template, which changes what customers are billed.
+     */
+    expect(DEFAULT_CALCULATION_CONFIG.ruleId).toBe('gross-is-value-plus-line-vat');
+    expect(DEFAULT_CALCULATION_CONFIG.vatRateBasisPoints).toBe(2000);
     expect(DEFAULT_CALCULATION_CONFIG.ruleConfirmed).toBe(true);
 
     const rule = CALCULATION_RULES[DEFAULT_CALCULATION_CONFIG.ruleId];
     expect(rule).toBeDefined();
-    expect(rule.usesVatRate).toBe(false);
+    expect(rule.usesVatRate).toBe(true);
+    expect(rule.perLineVatRate).toBe(true);
     expect(rule.grossIsManual).toBe(false);
   });
 
-  it('keeps the engine version at 1, because the arithmetic did not change', () => {
-    // Confirming the rule was a records change, not a maths change. Bumping the
-    // version would wrongly tell a future reader that stored figures came from
-    // different arithmetic.
-    expect(CALCULATION_ENGINE_VERSION).toBe(1);
+  it('records engine version 2, because a new rule and new line fields arrived', () => {
+    // Version 1's three rules still produce exactly what they always did -- see
+    // tests/vat.test.ts, "invoices already issued". The number says which
+    // engine produced a stored invoice; it never changes one.
+    expect(CALCULATION_ENGINE_VERSION).toBe(2);
   });
 
-  describe('the confirmed rule, end to end', () => {
-    const confirmed = { ...DEFAULT_CALCULATION_CONFIG };
+  /**
+   * The no-VAT rule, end to end.
+   *
+   * This block used to run against DEFAULT_CALCULATION_CONFIG, because
+   * gross-equals-value WAS the default. It is now pinned to that rule by name
+   * instead of to "whatever the default is" -- which is the more useful test
+   * either way: every invoice issued before 4 December 2026 records this rule,
+   * and these assertions are the guarantee that re-rendering one still produces
+   * the figures the customer was sent.
+   */
+  describe('the no-VAT rule, end to end', () => {
+    const confirmed = { ...DEFAULT_CALCULATION_CONFIG, ruleId: 'gross-equals-value' as const };
 
     it('makes each line Gross equal its VALUE', () => {
       const r = calculateInvoice(
@@ -153,6 +173,7 @@ describe('gross rules', () => {
     it('applies no VAT, so total Value equals total Amount and tax is nil', () => {
       const r = calculateInvoice([item('3', '19.99'), item('2', '0.01')], '0', confirmed);
       expect(r.totalTaxPence).toBe(0);
+      expect(r.totalVatPence).toBe(0);
       expect(r.totalValuePence).toBe(r.totalAmountPence);
     });
 

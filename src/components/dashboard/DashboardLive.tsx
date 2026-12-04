@@ -314,7 +314,21 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
         <StatCard
           label="Total invoiced"
           value={formatGBP(stats.totalInvoicedPence)}
-          sub={`${stats.rangeLabel} · voids excluded`}
+          /**
+           * The VAT inside the total, when there is any.
+           *
+           * Shown on the invoiced tile rather than as a fifth tile because it is
+           * a part of that figure, not a figure beside it -- and because it is
+           * zero for every invoice issued under the old no-VAT rule, so a tile
+           * reading "£0.00 VAT" would be a permanent fixture on an installation
+           * with only historical invoices. It appears when it is non-zero and
+           * says nothing when there is nothing to say.
+           */
+          sub={
+            stats.totalVatPence > 0
+              ? `Includes ${formatGBP(stats.totalVatPence)} VAT · ${stats.rangeLabel}`
+              : `${stats.rangeLabel} · voids excluded`
+          }
           icon={Wallet}
           tint="navy"
         />

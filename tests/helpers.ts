@@ -6,6 +6,7 @@ import { CompanySettings } from '@/models/CompanySettings';
 import { AuditLog } from '@/models/AuditLog';
 import { Session } from '@/models/Session';
 import { LoginAttempt } from '@/models/LoginAttempt';
+import type { CalculationRuleId } from '@/features/calculations/engine';
 import { InitialSetup } from '@/models/InitialSetup';
 import { hashPassword } from '@/lib/auth';
 import { resetRequestContext } from './stubs/next-headers';
@@ -51,7 +52,9 @@ export async function createTestUser(options?: {
 
 /** Settings with the calculation rule confirmed, so invoices can be finalised. */
 export async function confirmCalculationRule(
-  ruleId: 'gross-equals-value' | 'gross-is-value-plus-vat' | 'gross-entered-manually' = 'gross-equals-value',
+  // Taken from the engine, so a rule added there is usable here without
+  // this list quietly falling behind it.
+  ruleId: CalculationRuleId = 'gross-equals-value',
   vatRateBasisPoints = 2000,
 ): Promise<void> {
   await connectToDatabase();

@@ -95,6 +95,18 @@ cp .env.example .env.local      # then fill in the real values
 | `SESSION_SECRET` | 32+ random characters; rotating it signs everyone out |
 | `APP_URL` | Public base URL; also the fallback host for the same-origin check |
 
+Optional, and only needed if invoice PDFs should go to Cloudinary as well as the
+database:
+
+| Variable | What it is |
+| --- | --- |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary account name |
+| `CLOUDINARY_API_KEY` | API key |
+| `CLOUDINARY_API_SECRET` | API secret; signs every upload and delete |
+
+Leave all three blank and PDFs are stored in the database only. Nothing breaks,
+and each invoice records that Cloudinary was not configured.
+
 There is deliberately **no** `SETUP_TOKEN`, `BOOTSTRAP_SECRET` or equivalent, and
 nothing is exposed through a `NEXT_PUBLIC_` variable.
 
@@ -158,7 +170,7 @@ npm run seed:admin -- --reset-password --email you@example.com
 
 ```bash
 npm run typecheck          # tsc --noEmit
-npm run test               # 188 tests against a real in-process MongoDB replica set
+npm run test               # 222 tests against a real in-process MongoDB replica set
 npm run verify             # both of the above
 npm run build              # production build
 npm run verify:template    # pixel-diff the rendered invoice against the Word original
@@ -172,6 +184,7 @@ Read-only reports and one-off maintenance, all against the configured database:
 npm run verify:db                  # record counts and the figures the dashboard shows
 npm run snapshot:invoices          # fingerprint every invoice, to prove none changed
 npm run check:draft -- <invoiceId> # walk the draft-editor route's guards for one record
+npm run verify:cloudinary          # upload, read back and delete a test PDF on the live account
 npm run confirm:rule -- --rule gross-equals-value --by <email>
 npm run set:company-name -- --name "Mobile Tyre Champions"
 ```
@@ -185,6 +198,14 @@ committed rasterisation of the original Word document. It currently reports a
 **3.078 % pixel difference**, which on inspection is antialiasing on glyph
 outlines plus the `£0.00` figures the blank template does not carry. Every
 measured element sits within **±0.7 pt (0.25 mm)** of the original.
+
+`npm run verify:cloudinary` is the one check that talks to a third party. It
+builds a one-page test PDF, uploads it through the same function a finalised
+invoice uses, reads it back and compares the MD5, confirms the unsigned public
+URL returns 401 rather than the file, then deletes it and confirms it is gone. It
+creates no invoice and touches no database. It prints no credential and no signed
+URL, and it will only delete a public id it generated itself. Last run:
+**23/23 passed**.
 
 `npm run verify:responsive` starts the built application against a throwaway
 in-memory database, drives Chromium through a real sign-in, and loads every page
@@ -311,6 +332,56 @@ bundle, and no defaults to fight. Every figure they plot is also present as text
 in a legend or a table, so the charts are a summary rather than the only way to
 read the data.
 
+**An issued PDF is stored twice, and never regenerated.** Cloudinary is the
+primary store; GridFS, in the same database as the invoice, is the second copy.
+That is not a legacy path being wound down. An invoice is a financial record a
+business must be able to produce for years, and making that depend on one
+third-party account — one expired card, one deleted asset — is a poor trade
+against two copies of a 260 KB file. Downloads try Cloudinary first and fall back
+to the database, which is also why invoices issued before Cloudinary existed need
+no migration. Opening or downloading an invoice never re-renders it: a document
+that has been sent to a customer is fixed, and regenerating it risks handing out
+a second, subtly different copy under the same number.
+
+The browser is never given a storage URL of any kind. Uploads use
+`type: 'authenticated'`, so a bare Cloudinary link will not serve an invoice, and
+the download route fetches the bytes server-side and streams them through the
+existing session and permission checks. Public ids are built server-side from the
+invoice number and id — never from anything a client sent — and both the upload
+and the delete path refuse any id that does not match
+`mobiletyrechampions/invoices/invoice-<number>-<id>`, so a bug upstream cannot
+become "delete an arbitrary asset from the account".
+
+Nothing is recorded against an invoice until the upload is confirmed, byte count
+and MD5 included; if saving the invoice fails afterwards, the uploaded asset is
+deleted again and a failure to delete it is written to the audit trail. A
+regenerated PDF gets its own asset rather than overwriting the old one, so the
+copy a customer may already hold survives.
+
+**PDF compression is about one per cent, and says so.** The pass is pdf-lib
+folding cross-reference tables and object headers into compressed object
+streams — lossless, structural, and measured at **0.96 %** on a real issued
+invoice (260,767 → 258,253 bytes). Ghostscript is the usual answer and is not
+available: Vercel has no system packages, and a Ghostscript build would not fit
+beside the 75 MB Chromium pack.
+
+One per cent is all there is to take. Chromium already emits a well-compressed
+file: every stream is Flate-encoded, the three embedded typefaces are subset, and
+183 KB of the 261 KB is the watermark image, already near the limit of a lossless
+encoder. Reclaiming materially more would mean rasterising the page or
+downsampling the watermark — which is 1562 px across, displayed at 374.75 pt,
+i.e. exactly 300 dpi — and neither is acceptable on a document that gets printed
+and posted. The one real saving left is in the source asset rather than the PDF:
+the watermark is RGBA and every pixel is fully opaque, so a quarter of the image
+is an alpha channel carrying no information. Fixing that changes what the
+renderer is fed, so it belongs in its own change with a template
+re-verification, not buried in a compression routine.
+
+If the result is not smaller, the original is stored and the status records
+`no-reduction`; if the pass fails, the original is stored and the status records
+`failed`. A compression step that reports success while handing back a larger
+file is worse than none, because the number gets believed.
+
 **NoSQL injection is closed off at the boundary.** Every request body and query
 string is parsed by a Zod schema that produces only primitives; filters are built
 by our own code from those values, never by spreading a request body. See the
@@ -330,6 +401,9 @@ When it is time:
 1. Rotate the MongoDB credential and scope the database user to
    `mtc_invoice_generator` only (see docs/OPEN-QUESTIONS.md, item 4).
 2. Set the environment variables in the hosting platform, never in the repository.
+   If PDFs should go to Cloudinary, that includes `CLOUDINARY_CLOUD_NAME`,
+   `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`. Without them the
+   application still works and stores PDFs in the database only.
 3. Make sure Chromium is available to the runtime. PDF rendering needs it, and
    the routes that use it already declare `maxDuration = 120` for a cold start.
 4. Visit `/register` once to create the administrator account. Registration then

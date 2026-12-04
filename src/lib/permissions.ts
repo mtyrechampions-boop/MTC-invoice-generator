@@ -16,6 +16,7 @@ export type Permission =
   | 'invoice:read-all'
   | 'invoice:update-draft'
   | 'invoice:delete-draft'
+  | 'invoice:delete'
   | 'invoice:finalise'
   | 'invoice:void'
   | 'invoice:download'
@@ -33,6 +34,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'invoice:update-draft',
     'invoice:delete-draft',
     'invoice:finalise',
+    'invoice:delete',
     'invoice:void',
     'invoice:download',
     'invoice:duplicate',

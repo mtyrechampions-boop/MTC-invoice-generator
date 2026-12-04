@@ -4,6 +4,8 @@ import type { CalculationRuleId } from '@/features/calculations/engine';
 export interface CompanyDetails {
   companyName: string;
   companyRegistration: string;
+  /** VAT registration number. Empty when the business is not VAT registered. */
+  vatNumber: string;
   accountName: string;
   sortCode: string;
   accountNumber: string;
@@ -36,6 +38,9 @@ export interface RenderItem {
   pricePence: number;
   valuePence: number;
   grossPence: number;
+  /** The rate applied to this line, in basis points, and the VAT it produced. */
+  vatRateBasisPoints: number;
+  vatPence: number;
 }
 
 /**
@@ -52,10 +57,19 @@ export interface InvoiceRenderModel {
   customer: CustomerDetails;
   items: RenderItem[];
   totalAmountPence: number;
+  totalValuePence: number;
+  totalVatPence: number;
   amountPaidPence: number;
   balanceDuePence: number;
   status: 'draft' | 'finalised' | 'void';
   calculationRuleId: CalculationRuleId | string;
+  /**
+   * Whether this invoice's rule puts VAT on its lines. The template reads this
+   * rather than inspecting the rule id, so an invoice issued under the old
+   * no-VAT rule renders exactly as it did -- without a VAT Rate column -- while
+   * a new one renders with it.
+   */
+  showsVat: boolean;
 }
 
 export interface InvoiceListRow {
@@ -71,4 +85,13 @@ export interface InvoiceListRow {
   createdAtISO: string;
   hasPdf: boolean;
   createdByName: string;
+  createdById: string;
+  /** Last change, which is what matters on a draft someone is still working on. */
+  updatedAtISO: string;
+  /**
+   * Whether this viewer may delete this row. Decided on the server, where the
+   * session and the role are, and sent as a plain boolean: the client needs to
+   * know whether to draw a button, not how the rule works.
+   */
+  canDelete: boolean;
 }

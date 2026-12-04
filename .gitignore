@@ -3,9 +3,12 @@ node_modules
 
 # Build output
 .next
+# The isolated build directory the verification scripts use, so that a build
+# never lands in .next while a dev server is reading it. See next.config.mjs.
+.next-verify
 out
 build
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 next-env.d.ts
 
 # Environment files. Everything .env* is excluded, then .env.example is
@@ -39,6 +42,7 @@ backups/
 # Verification artefacts, all regenerable
 coverage
 .responsive/
+.css-check/
 tests/output/
 
 # Logs
@@ -60,4 +64,4 @@ desktop.ini
 *~
 
 .vercel
-.env*
+.screenshots/

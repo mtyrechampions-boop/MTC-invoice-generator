@@ -1,5 +1,8 @@
 import { Schema, model, models, type InferSchemaType, type Model } from 'mongoose';
-import { DEFAULT_CALCULATION_CONFIG } from '@/features/calculations/engine';
+import {
+  DEFAULT_CALCULATION_CONFIG,
+  DEFAULT_VAT_RATES_BASIS_POINTS,
+} from '@/features/calculations/engine';
 
 /**
  * Single-document collection holding the company details that pre-fill every new
@@ -18,6 +21,17 @@ export const TEMPLATE_DEFAULTS = {
   // keeps the full registered name because that line is a legal disclosure.
   companyName: 'Mobile Tyre Champions',
   companyRegistration: '17121937',
+  /**
+   * VAT registration number, from the template of 3 December 2026
+   * (`VAT NO.: 534278677`).
+   *
+   * Its presence is why the invoice now charges VAT: a business that prints a
+   * VAT number on its invoices is VAT registered, and a UK VAT-registered
+   * business must show that number on every invoice it issues. Editable, and
+   * blanking it hides the line -- so an installation that is not VAT registered
+   * can still use the application.
+   */
+  vatNumber: '534278677',
   accountName: 'MOBILE TYRE CHAMPIONS',
   sortCode: '60-01-08',
   accountNumber: '42606519',
@@ -58,6 +72,12 @@ const companySettingsSchema = new Schema(
       default: TEMPLATE_DEFAULTS.companyRegistration,
       maxlength: 40,
     },
+    /**
+     * VAT registration number. Not required: an installation that is not VAT
+     * registered sets it empty, and the invoice then omits the line rather than
+     * printing a label with nothing after it.
+     */
+    vatNumber: { type: String, default: TEMPLATE_DEFAULTS.vatNumber, trim: true, maxlength: 40 },
     accountName: { type: String, required: true, default: TEMPLATE_DEFAULTS.accountName, maxlength: 120 },
     sortCode: { type: String, required: true, default: TEMPLATE_DEFAULTS.sortCode, maxlength: 20 },
     accountNumber: {
@@ -105,6 +125,31 @@ const companySettingsSchema = new Schema(
       default: DEFAULT_CALCULATION_CONFIG.vatRateBasisPoints,
       min: 0,
       max: 10000,
+    },
+    /**
+     * The VAT rates offered in the per-line dropdown, in basis points.
+     *
+     * A list rather than a free-text box on every row: the rates a business
+     * charges are a short, deliberate set, and picking from them is both faster
+     * and harder to get wrong than typing "20" and meaning 20%. An
+     * administrator manages the list in Settings. A custom rate is added to the
+     * list, so it is available on every later invoice too, and the rate stored
+     * on a line is the number itself -- removing a rate from this list never
+     * changes an invoice that used it.
+     */
+    vatRatesBasisPoints: {
+      type: [Number],
+      default: () => [...DEFAULT_VAT_RATES_BASIS_POINTS],
+      validate: {
+        validator: (rates: unknown) =>
+          Array.isArray(rates) &&
+          rates.length > 0 &&
+          rates.length <= 20 &&
+          rates.every((r: unknown) => Number.isInteger(r) && (r as number) >= 0 && (r as number) <= 10_000) &&
+          new Set(rates).size === rates.length,
+        message:
+          'VAT rates must be 1 to 20 distinct whole basis-point values between 0 and 10000.',
+      },
     },
     /** Finalisation is blocked until an administrator confirms the rule. */
     calculationRuleConfirmed: {

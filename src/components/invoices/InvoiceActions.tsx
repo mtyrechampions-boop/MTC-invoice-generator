@@ -2,29 +2,46 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { Download, Copy, Ban, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, Eye, Copy, Ban, RefreshCw, Trash2, RotateCcw } from 'lucide-react';
 import { Button, Dialog, Textarea, Label, FieldError, Alert } from '@/components/ui';
+import { buttonVariants } from '@/components/ui/variants';
 
+/**
+ * The actions on one invoice.
+ *
+ * Downloads and previews are plain links to the two endpoints rather than fetch
+ * calls, because a navigation is what lets the browser handle the file: the
+ * response's own Content-Disposition decides whether it saves or opens, and a
+ * blob built in JavaScript would just reinvent that badly.
+ */
 export function InvoiceActions({
   invoiceId,
+  invoiceNumber,
   status,
   hasPdf,
+  isDeleted,
   canVoid,
   canDelete,
+  canDeleteInvoice,
 }: {
   invoiceId: string;
+  invoiceNumber: number | null;
   status: 'draft' | 'finalised' | 'void';
   hasPdf: boolean;
+  isDeleted: boolean;
   canVoid: boolean;
   canDelete: boolean;
+  canDeleteInvoice: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [voidOpen, setVoidOpen] = React.useState(false);
-  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleteDraftOpen, setDeleteDraftOpen] = React.useState(false);
+  const [deleteInvoiceOpen, setDeleteInvoiceOpen] = React.useState(false);
   const [reason, setReason] = React.useState('');
   const [reasonError, setReasonError] = React.useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = React.useState('');
 
   async function call(
     label: string,
@@ -80,11 +97,33 @@ export function InvoiceActions({
     );
   }
 
-  const doDelete = () =>
-    call('delete', `/api/invoices/${invoiceId}`, { method: 'DELETE' }, () => {
-      setDeleteOpen(false);
+  const doDeleteDraft = () =>
+    call('delete-draft', `/api/invoices/${invoiceId}`, { method: 'DELETE' }, () => {
+      setDeleteDraftOpen(false);
       router.push('/dashboard/drafts');
     });
+
+  const doDeleteInvoice = () =>
+    call(
+      'delete-invoice',
+      `/api/invoices/${invoiceId}`,
+      {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: deleteReason }),
+      },
+      () => {
+        setDeleteInvoiceOpen(false);
+        router.push('/dashboard/history');
+      },
+    );
+
+  const doRestore = () =>
+    call('restore', `/api/invoices/${invoiceId}/restore`, { method: 'POST' }, () => {
+      router.refresh();
+    });
+
+  const label = invoiceNumber ? `#${invoiceNumber}` : 'this draft';
 
   return (
     <>
@@ -96,14 +135,22 @@ export function InvoiceActions({
 
       <div className="flex flex-wrap items-center gap-2">
         {hasPdf ? (
-          <Button
-            onClick={() => {
-              window.location.href = `/api/invoices/${invoiceId}/pdf`;
-            }}
-          >
-            <Download className="h-4 w-4" />
-            Download PDF
-          </Button>
+          <>
+            {/* Real navigations, so the response headers decide what happens. */}
+            <a href={`/api/invoices/${invoiceId}/download`} className={buttonVariants()}>
+              <Download className="h-4 w-4" />
+              Download PDF
+            </a>
+            <a
+              href={`/api/invoices/${invoiceId}/pdf?inline=1`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: 'outline' })}
+            >
+              <Eye className="h-4 w-4" />
+              Open PDF
+            </a>
+          </>
         ) : null}
 
         <Button variant="outline" onClick={duplicate} loading={busy === 'duplicate'}>
@@ -111,7 +158,7 @@ export function InvoiceActions({
           Duplicate
         </Button>
 
-        {status === 'finalised' && canVoid ? (
+        {status === 'finalised' && canVoid && !isDeleted ? (
           <>
             <Button variant="outline" onClick={regenerate} loading={busy === 'regenerate'}>
               <RefreshCw className="h-4 w-4" />
@@ -125,9 +172,23 @@ export function InvoiceActions({
         ) : null}
 
         {status === 'draft' && canDelete ? (
-          <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
+          <Button variant="destructive" onClick={() => setDeleteDraftOpen(true)}>
             <Trash2 className="h-4 w-4" />
             Delete draft
+          </Button>
+        ) : null}
+
+        {status !== 'draft' && canDeleteInvoice && !isDeleted ? (
+          <Button variant="destructive" onClick={() => setDeleteInvoiceOpen(true)}>
+            <Trash2 className="h-4 w-4" />
+            Delete invoice
+          </Button>
+        ) : null}
+
+        {isDeleted && canDeleteInvoice ? (
+          <Button variant="outline" onClick={doRestore} loading={busy === 'restore'}>
+            <RotateCcw className="h-4 w-4" />
+            Restore invoice
           </Button>
         ) : null}
       </div>
@@ -161,25 +222,68 @@ export function InvoiceActions({
       </Dialog>
 
       <Dialog
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        open={deleteDraftOpen}
+        onClose={() => setDeleteDraftOpen(false)}
         title="Delete this draft?"
         description="Drafts have no invoice number and are not part of the invoice record, so this cannot be undone."
         footer={
           <>
             <Button
               variant="outline"
-              onClick={() => setDeleteOpen(false)}
-              disabled={busy === 'delete'}
+              onClick={() => setDeleteDraftOpen(false)}
+              disabled={busy === 'delete-draft'}
             >
               Cancel
             </Button>
-            <Button variant="destructive" onClick={doDelete} loading={busy === 'delete'}>
+            <Button
+              variant="destructive"
+              onClick={doDeleteDraft}
+              loading={busy === 'delete-draft'}
+            >
               Delete draft
             </Button>
           </>
         }
       />
+
+      <Dialog
+        open={deleteInvoiceOpen}
+        onClose={() => setDeleteInvoiceOpen(false)}
+        title="Delete invoice?"
+        description={`Are you sure you want to delete invoice ${label}? It will be removed from the invoice history and the dashboard figures.`}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteInvoiceOpen(false)}
+              disabled={busy === 'delete-invoice'}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={doDeleteInvoice}
+              loading={busy === 'delete-invoice'}
+            >
+              Delete invoice
+            </Button>
+          </>
+        }
+      >
+        <Alert tone="info" className="mb-3">
+          The record and its audit trail are kept, and a superadmin can restore it. The stored
+          PDF is removed from Cloudinary; the copy in the database is retained, so a restored
+          invoice still has its document. Invoice number {invoiceNumber ?? '—'} is never reused.
+        </Alert>
+        <Label htmlFor="deleteReason">Reason (optional)</Label>
+        <Textarea
+          id="deleteReason"
+          rows={2}
+          value={deleteReason}
+          onChange={(e) => setDeleteReason(e.target.value)}
+          placeholder="For example: raised in error against a cancelled job."
+        />
+      </Dialog>
     </>
   );
 }

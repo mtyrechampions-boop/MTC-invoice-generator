@@ -33,7 +33,11 @@ export const GET = route(async (request) => {
 
   const [stats, recent, nextNumber, activity] = await Promise.all([
     dashboardStats(range),
-    listInvoices({ status: 'all', payment: 'all', page: 1, pageSize: 8, mine: false }, user.id),
+    listInvoices(
+      { status: 'all', payment: 'all', page: 1, pageSize: 8, mine: false },
+      user.id,
+      user,
+    ),
     peekNextInvoiceNumber(),
     canViewActivity ? recentActivity(8) : Promise.resolve([]),
   ]);

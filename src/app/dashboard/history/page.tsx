@@ -44,7 +44,7 @@ export default async function HistoryPage({
   const parsed = invoiceQuerySchema.safeParse(flat);
   const query = parsed.success ? parsed.data : invoiceQuerySchema.parse({});
 
-  const [page, years] = await Promise.all([listInvoices(query, user.id), invoiceYears()]);
+  const [page, years] = await Promise.all([listInvoices(query, user.id, user), invoiceYears()]);
 
   return (
     <div className="mx-auto max-w-[1200px]">
@@ -74,6 +74,7 @@ export default async function HistoryPage({
         <InvoiceTable
           rows={page.rows}
           showCreatedAt
+          sortable
           emptyTitle="No invoices match these filters"
           emptyDescription="Try clearing the search or widening the date range."
         />

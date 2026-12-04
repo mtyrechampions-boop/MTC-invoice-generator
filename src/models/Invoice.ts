@@ -35,6 +35,16 @@ const itemSchema = new Schema(
     pricePence: { type: Number, required: true, default: 0, min: 0 },
     valuePence: { type: Number, required: true, default: 0, min: 0 },
     grossPence: { type: Number, required: true, default: 0, min: 0 },
+    /**
+     * The VAT rate applied to this line, in basis points, and the VAT it
+     * produced.
+     *
+     * Defaulted to 0 rather than required, so that every line stored before VAT
+     * existed still loads: a pre-VAT invoice had no VAT, and 0/0 is the truth
+     * about it, not a placeholder. New lines always write both.
+     */
+    vatRateBasisPoints: { type: Number, default: 0, min: 0, max: 10_000 },
+    vatPence: { type: Number, default: 0 },
   },
   { _id: false },
 );
@@ -67,17 +77,112 @@ const invoiceSchema = new Schema(
     totalAmountPence: { type: Number, required: true, default: 0 },
     totalValuePence: { type: Number, required: true, default: 0 },
     totalTaxPence: { type: Number, required: true, default: 0 },
+    /**
+     * Sum of the per-line VAT. Equal to totalTaxPence for every rule that
+     * derives Gross, and recorded separately so a VAT return can be produced
+     * from the line figures that were actually printed.
+     */
+    totalVatPence: { type: Number, default: 0 },
     amountPaidPence: { type: Number, required: true, default: 0, min: 0 },
     balanceDuePence: { type: Number, required: true, default: 0 },
+    /**
+     * The VAT already charged, split between what the payment covers and what
+     * is still outstanding. Reporting figures: they divide totalVatPence and
+     * never add to it.
+     *
+     * Stored rather than derived at read time so a finalised invoice keeps the
+     * split as it stood when it was issued, alongside the other totals it
+     * snapshots. Not required, and defaulted, so an invoice written before
+     * these existed still loads.
+     */
+    vatInAmountPaidPence: { type: Number, default: 0 },
+    vatInBalanceDuePence: { type: Number, default: 0 },
 
     /** Which rule produced the figures above, and with which engine build. */
     calculationRuleId: { type: String, required: true, default: 'gross-equals-value' },
     calculationVatRateBasisPoints: { type: Number, required: true, default: 0 },
     calculationVersion: { type: Number, required: true, default: 1 },
 
-    /** GridFS file id of the issued PDF. Present on every finalised invoice. */
+    /**
+     * GridFS file id of the issued PDF. Present on every finalised invoice,
+     * including those issued before Cloudinary was introduced -- this is the
+     * copy that lives in the same database as the invoice itself, and it is
+     * what download falls back to.
+     */
     pdfFileId: { type: Schema.Types.ObjectId, default: null },
     pdfGeneratedAt: { type: Date, default: null },
+
+    /**
+     * The primary store: the same PDF held by Cloudinary, with the figures from
+     * the compression pass that produced it.
+     *
+     * Null on an invoice issued before this existed, and on one issued while
+     * Cloudinary was unreachable. Nothing is backfilled and nothing is
+     * migrated; readers fall back to pdfFileId, so an older invoice downloads
+     * exactly like a new one.
+     *
+     * compressionStatus is recorded honestly: 'no-reduction' when optimisation
+     * made the file no smaller and the original was kept, 'failed' when the
+     * pass itself could not run. Neither stops an invoice being issued.
+     */
+    pdfStorage: {
+      type: new Schema(
+        {
+          /**
+           * Where the PDF is. 'database' is a real answer, not a failure: with
+           * no Cloudinary account configured the document is still stored, and
+           * the sizes below are still worth recording. Keeping one shape for
+           * both means the invoice page has one thing to read.
+           */
+          provider: { type: String, required: true, enum: ['cloudinary', 'database'] },
+          secureUrl: { type: String, default: null },
+          publicId: { type: String, default: null },
+          resourceType: { type: String, required: true, default: 'raw' },
+          format: { type: String, required: true, default: 'pdf', enum: ['pdf'] },
+
+          /** Bytes as Chromium rendered it, before the optimisation pass. */
+          originalSize: { type: Number, required: true, min: 0 },
+          /** Bytes actually stored. Equals originalSize when nothing was saved. */
+          compressedSize: { type: Number, required: true, min: 0 },
+          compressionSavedBytes: { type: Number, required: true, default: 0, min: 0 },
+          compressionPercentage: { type: Number, required: true, default: 0, min: 0 },
+          compressionStatus: {
+            type: String,
+            required: true,
+            enum: ['compressed', 'no-reduction', 'failed', 'skipped'],
+          },
+
+          /** Cloudinary's MD5 of the stored bytes, checked against ours on upload. */
+          etag: { type: String, default: null },
+          uploadedAt: { type: Date, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+
+    /**
+     * Why the primary store does not hold this invoice, when it does not.
+     * Kept so an administrator can see which invoices need pushing up after an
+     * outage, rather than having to infer it from a null.
+     */
+    pdfStorageError: { type: String, default: null, maxlength: 500 },
+
+    /**
+     * Deletion state for an issued invoice.
+     *
+     * Issued invoices are soft-deleted, never removed. An invoice number has
+     * been given to a customer and may appear in their accounts, in a bank
+     * statement and in HMRC records; destroying the only copy of it to tidy up a
+     * list is not a trade a business should be able to make by clicking a
+     * button. So a deleted invoice disappears from the history and stays in the
+     * database, with its audit trail, recoverable by a superadmin.
+     *
+     * The number it consumed is never released. See InvoiceCounter.
+     */
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    deletionReason: { type: String, default: null, maxlength: 500 },
 
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

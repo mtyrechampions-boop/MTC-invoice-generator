@@ -3,10 +3,13 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Download, Copy, Eye, Pencil, Loader2 } from 'lucide-react';
-import { Badge, Table, THead, TBody, TR, TH, TD, EmptyState } from '@/components/ui';
+import { Download, Copy, Eye, Pencil, Trash2, Loader2 } from 'lucide-react';
+import {
+  Badge, Table, THead, TBody, TR, TH, TD, EmptyState, Dialog, Button, Alert,
+} from '@/components/ui';
 import { formatGBP } from '@/lib/money';
 import { formatInvoiceDate, formatDateTime } from '@/lib/utils';
+import { SortableHeader } from './SortableHeader';
 import type { InvoiceListRow } from '@/features/invoice/types';
 
 export function StatusBadge({ row }: { row: InvoiceListRow }) {
@@ -29,22 +32,25 @@ const ICON_BUTTON =
   'rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /**
- * View / edit / download / duplicate, shared by the table and the card list so
- * the two cannot drift apart.
+ * View / edit / download / duplicate / delete, shared by the table and the card
+ * list so the two cannot drift apart.
  *
- * Nothing here is a placeholder: the download link is the real PDF endpoint and
- * is replaced by a disabled marker with a reason when the invoice has no PDF
- * yet, and Edit only appears for a draft, because a finalised invoice is
- * immutable and its editor route would redirect straight back.
+ * Nothing here is a placeholder: the download link is the real endpoint and is
+ * replaced by a disabled marker with a reason when the invoice has no PDF yet,
+ * Edit only appears for a draft, because a finalised invoice is immutable and
+ * its editor route would redirect straight back, and Delete only appears when
+ * the server has already said this viewer may delete this row.
  */
 function RowActions({
   row,
   busy,
   onDuplicate,
+  onDelete,
 }: {
   row: InvoiceListRow;
   busy: boolean;
   onDuplicate: () => void;
+  onDelete: () => void;
 }) {
   return (
     <div className="flex items-center gap-1">
@@ -68,7 +74,7 @@ function RowActions({
       ) : null}
       {row.hasPdf ? (
         <a
-          href={`/api/invoices/${row.id}/pdf`}
+          href={`/api/invoices/${row.id}/download`}
           className={ICON_BUTTON}
           title="Download PDF"
           aria-label="Download PDF"
@@ -94,6 +100,22 @@ function RowActions({
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
       </button>
+      {row.canDelete ? (
+        <button
+          type="button"
+          onClick={onDelete}
+          disabled={busy}
+          className={`${ICON_BUTTON} hover:bg-destructive/10 hover:text-destructive disabled:opacity-50`}
+          title={row.status === 'draft' ? 'Delete draft' : 'Delete invoice'}
+          aria-label={
+            row.status === 'draft'
+              ? 'Delete draft'
+              : `Delete invoice #${row.invoiceNumber ?? ''}`
+          }
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -110,18 +132,63 @@ function RowActions({
 export function InvoiceTable({
   rows,
   showCreatedAt = false,
+  showUpdatedAt = false,
+  sortable = false,
   emptyTitle = 'No invoices yet',
   emptyDescription,
   emptyAction,
 }: {
   rows: InvoiceListRow[];
   showCreatedAt?: boolean;
+  /** Drafts are works in progress, so when they last changed is the useful date. */
+  showUpdatedAt?: boolean;
+  /**
+   * Clickable column headings. Off by default: the dashboard's "recent
+   * invoices" is a fixed top-eight list, and letting someone sort it would
+   * imply they were sorting the whole history when they were not.
+   */
+  sortable?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: React.ReactNode;
 }) {
   const router = useRouter();
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = React.useState<InvoiceListRow | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState<string | null>(null);
+
+  /**
+   * Delete the row the dialog is open for.
+   *
+   * One endpoint handles both kinds: the server decides from the invoice's own
+   * status whether this is removing a draft outright or soft-deleting an issued
+   * invoice, and re-checks the permission. The dialog's wording differs because
+   * the consequence differs, but the client never makes that decision.
+   */
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/invoices/${pendingDelete.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setDeleteError(data.error ?? 'The invoice could not be deleted.');
+        return;
+      }
+      setPendingDelete(null);
+      router.refresh();
+    } catch {
+      setDeleteError('Could not reach the server.');
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function duplicate(id: string) {
     setBusyId(id);
@@ -199,6 +266,9 @@ export function InvoiceTable({
             {showCreatedAt ? (
               <p className="mt-2 text-[11px] text-muted-foreground">
                 Created {formatDateTime(row.createdAtISO)} by {row.createdByName}
+                {showUpdatedAt && row.updatedAtISO !== row.createdAtISO ? (
+                  <span className="block">Last edited {formatDateTime(row.updatedAtISO)}</span>
+                ) : null}
               </p>
             ) : null}
 
@@ -207,6 +277,10 @@ export function InvoiceTable({
                 row={row}
                 busy={busyId === row.id}
                 onDuplicate={() => duplicate(row.id)}
+                onDelete={() => {
+                  setDeleteError(null);
+                  setPendingDelete(row);
+                }}
               />
             </div>
           </li>
@@ -218,14 +292,46 @@ export function InvoiceTable({
         <Table>
           <THead>
             <TR className="hover:bg-transparent">
-              <TH>Invoice</TH>
-              <TH>Date</TH>
-              <TH>Customer</TH>
-              <TH className="hidden lg:table-cell">Registration</TH>
-              <TH className="text-right">Total</TH>
-              <TH className="hidden text-right xl:table-cell">Paid</TH>
-              <TH className="text-right">Balance</TH>
-              <TH>Status</TH>
+              {sortable ? (
+                <>
+                  <SortableHeader column="number">Invoice</SortableHeader>
+                  <SortableHeader column="date">Date</SortableHeader>
+                  <SortableHeader column="customer" defaultDir="asc">
+                    Customer
+                  </SortableHeader>
+                  <TH className="hidden lg:table-cell">Registration</TH>
+                  <SortableHeader column="total" className="text-right">
+                    Total
+                  </SortableHeader>
+                  <TH className="hidden text-right xl:table-cell">Paid</TH>
+                  <SortableHeader column="balance" className="text-right">
+                    Balance
+                  </SortableHeader>
+                  <SortableHeader column="status" defaultDir="asc">
+                    Status
+                  </SortableHeader>
+                </>
+              ) : (
+                <>
+                  <TH>Invoice</TH>
+                  <TH>Date</TH>
+                  <TH>Customer</TH>
+                  <TH className="hidden lg:table-cell">Registration</TH>
+                  <TH className="text-right">Total</TH>
+                  <TH className="hidden text-right xl:table-cell">Paid</TH>
+                  <TH className="text-right">Balance</TH>
+                  <TH>Status</TH>
+                </>
+              )}
+              {showUpdatedAt ? (
+                sortable ? (
+                  <SortableHeader column="updated" className="hidden lg:table-cell">
+                    Last edited
+                  </SortableHeader>
+                ) : (
+                  <TH className="hidden lg:table-cell">Last edited</TH>
+                )
+              ) : null}
               {showCreatedAt ? <TH className="hidden xl:table-cell">Created</TH> : null}
               <TH className="text-right">Actions</TH>
             </TR>
@@ -263,6 +369,11 @@ export function InvoiceTable({
                 <TD>
                   <StatusBadge row={row} />
                 </TD>
+                {showUpdatedAt ? (
+                  <TD className="hidden whitespace-nowrap text-xs text-muted-foreground tnum lg:table-cell">
+                    {formatDateTime(row.updatedAtISO)}
+                  </TD>
+                ) : null}
                 {showCreatedAt ? (
                   <TD className="hidden whitespace-nowrap text-xs text-muted-foreground xl:table-cell">
                     {formatDateTime(row.createdAtISO)}
@@ -275,6 +386,10 @@ export function InvoiceTable({
                       row={row}
                       busy={busyId === row.id}
                       onDuplicate={() => duplicate(row.id)}
+                      onDelete={() => {
+                        setDeleteError(null);
+                        setPendingDelete(row);
+                      }}
                     />
                   </div>
                 </TD>
@@ -283,6 +398,39 @@ export function InvoiceTable({
           </TBody>
         </Table>
       </div>
+
+      <Dialog
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title={pendingDelete?.status === 'draft' ? 'Delete draft?' : 'Delete invoice?'}
+        description={
+          pendingDelete?.status === 'draft'
+            ? 'Drafts have no invoice number and are not part of the invoice record, so this cannot be undone.'
+            : `Are you sure you want to delete invoice #${pendingDelete?.invoiceNumber ?? ''}? It will be removed from the invoice history and the dashboard figures.`
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPendingDelete(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={confirmDelete} loading={deleting}>
+              {pendingDelete?.status === 'draft' ? 'Delete draft' : 'Delete invoice'}
+            </Button>
+          </>
+        }
+      >
+        {deleteError ? (
+          <Alert tone="danger" className="mb-3">
+            {deleteError}
+          </Alert>
+        ) : null}
+        {pendingDelete && pendingDelete.status !== 'draft' ? (
+          <Alert tone="info">
+            The record and its audit trail are kept, and a superadmin can restore it. Invoice
+            number {pendingDelete.invoiceNumber} is never reused.
+          </Alert>
+        ) : null}
+      </Dialog>
     </>
   );
 }

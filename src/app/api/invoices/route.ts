@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export const GET = route(async (request) => {
   const user = await requirePermission('invoice:read-own');
   const query = parseQuery(request, invoiceQuerySchema);
-  const page = await listInvoices(query, user.id);
+  const page = await listInvoices(query, user.id, user);
   return ok(page);
 });
 

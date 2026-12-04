@@ -1,5 +1,9 @@
 import { route, parseBody, ok } from '@/lib/api';
-import { companySettingsSchema, calculationSettingsSchema } from '@/lib/validation';
+import {
+  companySettingsSchema,
+  calculationSettingsSchema,
+  vatSettingsSchema,
+} from '@/lib/validation';
 import { requirePermission } from '@/lib/permissions';
 import { getCompanySettings } from '@/features/invoice/service';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
@@ -16,6 +20,7 @@ export const GET = route(async () => {
     company: {
       companyName: s.companyName,
       companyRegistration: s.companyRegistration,
+      vatNumber: s.vatNumber ?? '',
       accountName: s.accountName,
       sortCode: s.sortCode,
       accountNumber: s.accountNumber,
@@ -34,6 +39,11 @@ export const GET = route(async () => {
       calculationRuleConfirmed: s.calculationRuleConfirmed,
       confirmedAt: s.calculationRuleConfirmedAt,
     },
+    vat: {
+      vatNumber: s.vatNumber ?? '',
+      defaultVatRatePercent: s.vatRateBasisPoints / 100,
+      vatRatesPercent: (s.vatRatesBasisPoints ?? []).map((bp) => bp / 100),
+    },
     availableRules: Object.values(CALCULATION_RULES),
   });
 });
@@ -41,6 +51,7 @@ export const GET = route(async () => {
 const updateSchema = z.object({
   company: companySettingsSchema.optional(),
   calculation: calculationSettingsSchema.optional(),
+  vat: vatSettingsSchema.optional(),
 });
 
 export const PUT = route(async (request) => {
@@ -82,6 +93,33 @@ export const PUT = route(async (request) => {
         },
       });
     }
+  }
+
+  if (body.vat) {
+    /**
+     * VAT configuration.
+     *
+     * Only ever changes what a NEW invoice starts from. No invoice is
+     * recalculated, no line is re-rated and no stored figure is touched: each
+     * invoice carries the rate it was issued with on every one of its lines.
+     * The audit entry records the change, because the rate a business charges
+     * is the kind of setting someone later needs to be able to date.
+     */
+    settings.set({
+      vatNumber: body.vat.vatNumber,
+      vatRateBasisPoints: body.vat.defaultVatRateBasisPoints,
+      vatRatesBasisPoints: body.vat.vatRatesBasisPoints,
+      updatedBy: user.id,
+    });
+    await recordAudit({
+      action: 'settings.update',
+      user,
+      metadata: {
+        fields: ['vatNumber', 'vatRateBasisPoints', 'vatRatesBasisPoints'],
+        defaultVatRateBasisPoints: body.vat.defaultVatRateBasisPoints,
+        vatRatesBasisPoints: body.vat.vatRatesBasisPoints,
+      },
+    });
   }
 
   await settings.save();

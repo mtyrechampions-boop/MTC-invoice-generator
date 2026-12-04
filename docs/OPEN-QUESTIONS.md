@@ -231,6 +231,71 @@ details, the telephone number and the address, none of which have been touched.
 
 ---
 
+## 6. Cloudinary against the real service **(MOSTLY CLOSED)**
+
+**Status: the integration has now been verified against the live account.**
+`npm run verify:cloudinary` uploaded a test PDF through the production code
+path, read it back, confirmed the privacy property, and deleted it again:
+**23/23 checks passed** on 4 December 2026. The three things a mocked test could
+not establish are all confirmed:
+
+1. `resource_type: 'raw'` with `type: 'authenticated'` is accepted for a PDF, and
+   the unsigned delivery URL returns **HTTP 401** rather than the file.
+2. `utils.private_download_url` fetches the stored bytes back **byte for byte** —
+   the MD5 of what came back equals the MD5 of what was sent, so Cloudinary is
+   not re-encoding the document.
+3. The returned `etag` **is** the MD5 of the stored bytes, so the upload path's
+   integrity check compares the right things.
+
+The test created two assets, confirmed both via the Admin API, and deleted both;
+a follow-up Admin API call confirmed each was gone. The folder held no
+pre-existing assets, and the script only ever deletes ids it generated itself.
+
+**What is still not verified.** Two things, both deliberately left alone:
+
+- **The full in-app flow against the live account**: finalising a real invoice so
+  that its PDF is uploaded, then downloading it through
+  `/api/invoices/[id]/pdf`. Not done because finalising permanently consumes an
+  invoice number and creates an issued financial document, which needs approval.
+  Every step of that flow is covered by `tests/pdf-storage.test.ts` against the
+  SDK double, and the SDK calls underneath it are now known to work.
+- **Vercel**: the deployed environment has never generated or stored a PDF,
+  because it still has no `MONGODB_URI`.
+
+**To close it fully.** Approve one test invoice with made-up customer details on
+the live configuration, issue it, download it, and confirm the asset under
+`mobiletyrechampions/invoices/`. Then void it — voiding keeps the record and the
+document, which is the correct way to retire an invoice that was issued.
+
+---
+
+## 7. The new template numbers an invoice #122601, the application #1023
+
+The supplied `INVOICE MTC 3rd Dec 2.0.docx` carries:
+
+    INVOICE NUMBER: #122601
+    DATE: 03/12/2026
+
+Six digits. Every earlier specification, the existing records and the live
+counter use four — the next number to be issued here is #1024, following on from
+the last paper invoice at #1020.
+
+**What was done:** nothing. The four-digit sequence is unchanged, because
+changing the shape of an invoice number is not a formatting choice: it is the
+reference the business, its customers and its accountant use to find a document,
+and renumbering a live sequence creates two series that look alike.
+
+**What is needed:** confirmation of one of these.
+
+- #122601 is a one-off example someone typed into the template. Nothing to do.
+- The business wants a new format, e.g. year and month plus a counter (1226-01).
+  That is a change to `InvoiceCounter` and to `pdfFilename`, and it needs a
+  decision about what happens to #1021–#1023, which are already issued.
+
+Until then the application keeps allocating #1024, #1025, and so on.
+
+---
+
 ## Where these are referenced in the code
 
 - `src/features/calculations/engine.ts` — item 1, the three rules and the default.
@@ -241,3 +306,8 @@ details, the telephone number and the address, none of which have been touched.
 - `scripts/set-company-name.ts` — item 5; it changes the display name only and
   reports what it deliberately left alone.
 - `docs/TEMPLATE-AUDIT.md` — items 1–3, with the measurements behind them.
+- `src/lib/cloudinary.ts` — item 6, with the access and resource-type reasoning.
+- `src/features/invoice/pdf-compress.ts` — item 6, with the measured figures.
+- `tests/pdf-storage.test.ts` — item 6; it states at the top what the double
+  cannot establish.
+- `src/models/InvoiceCounter.ts` — item 7, the seed and the four-digit sequence.

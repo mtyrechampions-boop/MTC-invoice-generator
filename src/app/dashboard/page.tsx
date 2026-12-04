@@ -42,7 +42,11 @@ export default async function DashboardPage() {
   // same queries behind the same permission check.
   const [stats, recent, nextNumber, calc, activity] = await Promise.all([
     dashboardStats(DEFAULT_DASHBOARD_RANGE),
-    listInvoices({ status: 'all', payment: 'all', page: 1, pageSize: 8, mine: false }, user.id),
+    listInvoices(
+      { status: 'all', payment: 'all', page: 1, pageSize: 8, mine: false },
+      user.id,
+      user,
+    ),
     peekNextInvoiceNumber(),
     getCalculationConfig(),
     canViewActivity ? recentActivity(8) : Promise.resolve([]),

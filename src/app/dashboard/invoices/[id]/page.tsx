@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Pencil } from 'lucide-react';
+import { Pencil, Download, Eye } from 'lucide-react';
 import { requireUser, userHas, canEditDraft } from '@/lib/permissions';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
@@ -15,7 +15,7 @@ import {
 } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
 import { formatGBP } from '@/lib/money';
-import { formatDateTime, formatInvoiceDate } from '@/lib/utils';
+import { formatDateTime, formatInvoiceDate, formatBytes } from '@/lib/utils';
 import { objectId } from '@/lib/validation';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,34 @@ const ACTION_LABELS: Record<string, string> = {
   'invoice.duplicate': 'Duplicated',
   'invoice.pdf-download': 'PDF downloaded',
   'invoice.pdf-regenerate': 'PDF regenerated',
+  'invoice.pdf-cleanup-failed': 'PDF cleanup failed',
+  'invoice.delete': 'Invoice deleted',
+  'invoice.restore': 'Invoice restored',
 };
+
+/**
+ * How the compression pass went, in words rather than a status code.
+ *
+ * 'no-reduction' and 'failed' are shown as plainly as a saving is. A storage
+ * panel that only ever reports success teaches the reader to ignore it.
+ */
+function compressionSummary(storage: {
+  compressionStatus?: string | null;
+  compressionSavedBytes?: number | null;
+  compressionPercentage?: number | null;
+}): string {
+  const saved = storage.compressionSavedBytes ?? 0;
+  switch (storage.compressionStatus) {
+    case 'compressed':
+      return `${formatBytes(saved)} saved (${storage.compressionPercentage ?? 0}%)`;
+    case 'no-reduction':
+      return 'No reduction available';
+    case 'failed':
+      return 'Not compressed';
+    default:
+      return 'Not attempted';
+  }
+}
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -99,9 +126,45 @@ export default async function InvoiceDetailsPage({
       </div>
 
       {finalised === '1' ? (
-        <Alert tone="success" className="mb-4" title="Invoice issued">
-          Invoice #{invoice.invoiceNumber} has been finalised and its PDF stored. It can no longer
-          be edited.
+        <Alert
+          tone="success"
+          className="mb-4"
+          title={`Invoice #${invoice.invoiceNumber} successfully finalised`}
+        >
+          <p>
+            The invoice has been generated, compressed and stored. It can no longer be edited —
+            a correction means voiding it and reissuing.
+          </p>
+          {/*
+            The download is here, not only in the actions bar, because this is
+            the moment someone wants it: the job is done and the customer is
+            waiting. It serves the PDF that was just stored -- nothing is
+            rendered again and nothing is uploaded again.
+          */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a href={`/api/invoices/${id}/download`} className={buttonVariants({ size: 'sm' })}>
+              <Download className="h-4 w-4" />
+              Download invoice PDF
+            </a>
+            <a
+              href={`/api/invoices/${id}/pdf?inline=1`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              <Eye className="h-4 w-4" />
+              Open in a new tab
+            </a>
+          </div>
+        </Alert>
+      ) : null}
+
+      {invoice.deletedAt ? (
+        <Alert tone="warning" className="mb-4" title="This invoice has been deleted">
+          It was removed from the invoice history on {formatDateTime(invoice.deletedAt)} and is
+          not counted in any dashboard figure. The record, its figures and its audit trail are
+          kept, and a superadmin can restore it.
+          {invoice.deletionReason ? ` Reason given: ${invoice.deletionReason}` : ''}
         </Alert>
       ) : null}
 
@@ -115,10 +178,13 @@ export default async function InvoiceDetailsPage({
       <div className="mb-4">
         <InvoiceActions
           invoiceId={id}
+          invoiceNumber={invoice.invoiceNumber ?? null}
           status={status}
-          hasPdf={Boolean(invoice.pdfFileId)}
+          hasPdf={Boolean(invoice.pdfFileId || invoice.pdfStorage?.publicId)}
+          isDeleted={Boolean(invoice.deletedAt)}
           canVoid={userHas(user, 'invoice:void')}
           canDelete={canEditDraft(user, String(invoice.createdBy))}
+          canDeleteInvoice={userHas(user, 'invoice:delete')}
         />
       </div>
 
@@ -192,6 +258,78 @@ export default async function InvoiceDetailsPage({
               ) : null}
             </CardContent>
           </Card>
+
+          {invoice.pdfStorage || invoice.pdfStorageError ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Stored PDF</CardTitle>
+                <CardDescription>
+                  Downloads are served from here. The document is never re-rendered.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {invoice.pdfStorage ? (
+                  <dl className="divide-y divide-border">
+                    <Row
+                      label="File size"
+                      value={
+                        <span className="tnum">
+                          {formatBytes(invoice.pdfStorage.compressedSize ?? 0)}
+                        </span>
+                      }
+                    />
+                    <Row
+                      label="Compression"
+                      value={
+                        <span className="text-xs">{compressionSummary(invoice.pdfStorage)}</span>
+                      }
+                    />
+                    {invoice.pdfStorage.compressionStatus === 'compressed' ? (
+                      <Row
+                        label="Before compression"
+                        value={
+                          <span className="tnum">
+                            {formatBytes(invoice.pdfStorage.originalSize ?? 0)}
+                          </span>
+                        }
+                      />
+                    ) : null}
+                    <Row
+                      label="Stored"
+                      value={
+                        invoice.pdfStorage.uploadedAt
+                          ? formatDateTime(invoice.pdfStorage.uploadedAt)
+                          : '—'
+                      }
+                    />
+                    <Row
+                      label="Stored in"
+                      value={
+                        <span className="text-xs">
+                          {invoice.pdfStorage.provider === 'cloudinary'
+                            ? 'Cloudinary and the database'
+                            : 'The database'}
+                        </span>
+                      }
+                    />
+                  </dl>
+                ) : null}
+
+                {invoice.pdfStorageError ? (
+                  <Alert tone="warning" className="mt-3" title="Not uploaded to Cloudinary">
+                    {invoice.pdfStorageError} The invoice downloads normally from the copy in the
+                    database.
+                  </Alert>
+                ) : null}
+
+                {/*
+                  Deliberately no URL and no storage identifier: a link that works
+                  without a session is a link that can be forwarded or pasted into
+                  a ticket, and this is a customer's financial document.
+                */}
+              </CardContent>
+            </Card>
+          ) : null}
 
           {canSeeAudit ? (
             <Card>

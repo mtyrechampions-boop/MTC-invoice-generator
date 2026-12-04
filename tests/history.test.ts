@@ -374,3 +374,72 @@ describe('dashboard statistics', () => {
     expect(stats.monthly.every((m) => m.count === 0 && m.invoicedPence === 0)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Sorting. The headings in the history table drive these through the URL.
+// ---------------------------------------------------------------------------
+
+describe('sorting', () => {
+  it('defaults to the newest invoice first, with or without a sort in the URL', async () => {
+    const withoutSort = await listInvoices(query(), alice);
+    const explicit = await listInvoices(query({ sort: 'date', dir: 'desc' }), alice);
+    expect(withoutSort.rows.map((r) => r.id)).toEqual(explicit.rows.map((r) => r.id));
+    // The most recent record is the 13 March draft.
+    expect(withoutSort.rows[0].invoiceDateISO.startsWith('2026-03-13')).toBe(true);
+  });
+
+  it('sorts by total, by balance and by customer, in both directions', async () => {
+    const highest = await listInvoices(query({ sort: 'total', dir: 'desc' }), alice);
+    expect(highest.rows[0].totalAmountPence).toBe(99_900);
+    const lowest = await listInvoices(query({ sort: 'total', dir: 'asc' }), alice);
+    expect(lowest.rows[0].totalAmountPence).toBe(0);
+
+    const owed = await listInvoices(query({ sort: 'balance', dir: 'desc' }), alice);
+    expect(owed.rows[0].balanceDuePence).toBe(99_900);
+
+    const byName = await listInvoices(query({ sort: 'customer', dir: 'asc' }), alice);
+    // The nameless draft sorts first ascending; the named ones follow in order.
+    const names = byName.rows.map((r) => r.customerName).filter((n) => n !== '');
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+  });
+
+  it('sorts by invoice number, keeping drafts together at the unnumbered end', async () => {
+    const byNumber = await listInvoices(query({ sort: 'number', dir: 'desc' }), alice);
+    const numbered = byNumber.rows.map((r) => r.invoiceNumber).filter((n) => n !== null);
+    expect(numbered).toEqual([1024, 1023, 1022, 1021]);
+  });
+
+  it('pages a sorted list without losing or repeating a row', async () => {
+    // The tie-breaker in every sort is what this checks: page 2 must continue
+    // where page 1 stopped, not reshuffle.
+    // 5 is the smallest page the schema allows, and there are 6 seeded rows.
+    const first = await listInvoices(query({ sort: 'total', dir: 'desc', pageSize: '5', page: '1' }), alice);
+    const second = await listInvoices(query({ sort: 'total', dir: 'desc', pageSize: '5', page: '2' }), alice);
+
+    const ids = [...first.rows, ...second.rows].map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(6);
+    // And the two pages together are still in order.
+    const totals = [...first.rows, ...second.rows].map((r) => r.totalAmountPence);
+    expect(totals).toEqual([...totals].sort((a, b) => b - a));
+  });
+
+  it('falls back to the default order rather than failing on a bad sort key', async () => {
+    // A hand-edited or stale link must not break the page, and must certainly
+    // not reach the database as a field name.
+    const hostile = await listInvoices(
+      query({ sort: 'customerDetails.address', dir: 'sideways' }),
+      alice,
+    );
+    const normal = await listInvoices(query(), alice);
+    expect(hostile.rows.map((r) => r.id)).toEqual(normal.rows.map((r) => r.id));
+  });
+
+  it('reports when each row was last edited', async () => {
+    const rows = await listInvoices(query(), alice);
+    for (const row of rows.rows) {
+      expect(Number.isNaN(Date.parse(row.updatedAtISO))).toBe(false);
+      expect(Date.parse(row.updatedAtISO)).toBeGreaterThanOrEqual(Date.parse(row.createdAtISO) - 1000);
+    }
+  });
+});

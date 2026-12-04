@@ -25,8 +25,15 @@ export const POST = route(async (request) => {
     totalAmountPence: result.totalAmountPence,
     totalValuePence: result.totalValuePence,
     totalTaxPence: result.totalTaxPence,
+    // The VAT total, so the editor shows the figure the invoice will print
+    // rather than one the browser worked out for itself.
+    totalVatPence: result.totalVatPence,
     amountPaidPence: result.amountPaidPence,
     balanceDuePence: result.balanceDuePence,
+    // The reporting split of the VAT already charged. Sent so the Totals box
+    // shows figures the server worked out, like every other figure on it.
+    vatInAmountPaidPence: result.vatInAmountPaidPence,
+    vatInBalanceDuePence: result.vatInBalanceDuePence,
     paymentStatus: paymentStatus(result),
     rule: CALCULATION_RULES[config.ruleId],
     ruleConfirmed: config.ruleConfirmed,

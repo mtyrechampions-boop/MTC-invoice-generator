@@ -81,6 +81,10 @@ describe('server components never call a client helper', () => {
       'Card', 'CardHeader', 'CardTitle', 'CardDescription', 'CardContent', 'CardFooter',
       'Badge', 'Table', 'THead', 'TBody', 'TR', 'TH', 'TD', 'Dialog', 'Alert',
       'EmptyState', 'Spinner', 'ButtonProps',
+      // The loading states. Components, rendered by a route's loading.tsx, which
+      // is a Server Component -- so they belong on this list for the same
+      // reason as the rest, and not because the test was in the way.
+      'Skeleton', 'TableSkeleton',
     ]);
 
     const offenders: string[] = [];

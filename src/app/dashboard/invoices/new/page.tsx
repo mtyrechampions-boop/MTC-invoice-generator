@@ -4,6 +4,7 @@ import {
   toCompanyDetails,
   getCalculationConfig,
   peekNextInvoiceNumber,
+  getVatOptions,
 } from '@/features/invoice/service';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { InvoiceEditor } from '@/components/invoices/InvoiceEditor';
@@ -16,10 +17,11 @@ export const metadata = { title: 'Create invoice' };
 export default async function NewInvoicePage() {
   await requirePermission('invoice:create');
 
-  const [settings, calc, nextNumber] = await Promise.all([
+  const [settings, calc, nextNumber, vat] = await Promise.all([
     getCompanySettings(),
     getCalculationConfig(),
     peekNextInvoiceNumber(),
+    getVatOptions(),
   ]);
 
   return (
@@ -29,6 +31,11 @@ export default async function NewInvoicePage() {
         invoiceNumber: null,
         nextInvoiceNumber: nextNumber,
         status: 'draft',
+        vatRatesPercent: vat.vatRatesPercent,
+        defaultVatRatePercent: vat.defaultVatRatePercent,
+        // A new invoice starts at the configured default; it can be changed on
+        // the invoice without changing the setting.
+        invoiceVatRatePercent: vat.defaultVatRatePercent,
         invoiceDate: toDateInputValue(todayUtc()),
         vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
         customer: { name: '', address: '' },

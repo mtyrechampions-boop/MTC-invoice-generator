@@ -353,3 +353,86 @@ export function EmptyState({
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cn('h-4 w-4 animate-spin', className)} aria-hidden />;
 }
+
+/**
+ * A placeholder for content that is still arriving.
+ *
+ * Deliberately a block the size and shape of the thing it stands in for, not a
+ * spinner in the middle of an empty page: the layout is then already correct
+ * when the data lands, so nothing jumps, and the shape itself tells you a table
+ * is coming rather than a form.
+ *
+ * `aria-hidden`, because a screen reader should be told "loading" once by the
+ * region that owns it, not read a dozen empty boxes.
+ */
+export function Skeleton({ className }: { className?: string }) {
+  return (
+    <div className={cn('animate-pulse rounded bg-muted', className)} aria-hidden />
+  );
+}
+
+/**
+ * The placeholder for a list of invoices.
+ *
+ * It mirrors the real table: the same header row, the same column widths, and
+ * the same card layout on a narrow screen -- so the skeleton and the table it
+ * replaces occupy the same space.
+ */
+export function TableSkeleton({
+  rows = 6,
+  columns = 6,
+  label = 'Loading',
+}: {
+  rows?: number;
+  columns?: number;
+  label?: string;
+}) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true">
+      <span className="sr-only">{label}</span>
+
+      {/* Narrow screens: the card list. */}
+      <div className="divide-y divide-border sm:hidden">
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="grid gap-2 px-3 py-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="h-5 w-16 rounded-full" />
+            </div>
+            <Skeleton className="h-4 w-2/3" />
+            <div className="flex items-center justify-between gap-3">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-4 w-16" />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Wider screens: the table. */}
+      <div className="hidden sm:block">
+        <Table>
+          <THead>
+            <TR>
+              {Array.from({ length: columns }).map((_, i) => (
+                <TH key={i}>
+                  <Skeleton className="h-3 w-16" />
+                </TH>
+              ))}
+            </TR>
+          </THead>
+          <TBody>
+            {Array.from({ length: rows }).map((_, r) => (
+              <TR key={r}>
+                {Array.from({ length: columns }).map((_, c) => (
+                  <TD key={c}>
+                    <Skeleton className={cn('h-4', c === 1 ? 'w-40' : c === 0 ? 'w-14' : 'w-20')} />
+                  </TD>
+                ))}
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+    </div>
+  );
+}

@@ -44,20 +44,48 @@ function boxTop(inkTop: number, fontSize: number, ratio = CAP_TOP_RATIO): number
   return inkTop - fontSize * ratio;
 }
 
-/** Column x-offsets relative to the left edge of the table. */
-const COLUMN_OFFSETS: number[] = (() => {
+const TABLE_BORDER = TABLE.borderWidth;
+const BOX_BORDER = 0.5;
+
+interface TableLayout {
+  columns: readonly { key: string; label: string; width: number; align: string }[];
+  offsets: number[];
+  totalsSplitOffset: number;
+  totalsRows: readonly string[];
+  /** The navy header fill, or null for the pre-VAT template's plain header. */
+  headerFill: string | null;
+  headerInk: string;
+}
+
+/**
+ * The table layout for one invoice.
+ *
+ * Chosen from the invoice's own `showsVat`, which comes from the calculation
+ * rule RECORDED on it -- not from today's settings. That is what keeps an
+ * invoice re-rendering as the document that was actually issued: #1022 was
+ * issued under the no-VAT rule, so it renders through the six-column grid with
+ * a plain header and an "AMOUNT PAID" row, for ever. Anything issued under the
+ * VAT rule renders through the seven-column grid of the 3 December template,
+ * with the navy header and "BALANCE PAID".
+ */
+function tableLayout(showsVat: boolean): TableLayout {
+  const columns = showsVat ? TABLE.columns : TABLE.legacyColumns;
   const offsets: number[] = [];
   let acc = 0;
-  for (const col of TABLE.columns) {
+  for (const col of columns) {
     acc += col.width;
     offsets.push(acc);
   }
-  return offsets;
-})();
-
-const TABLE_BORDER = TABLE.borderWidth;
-const BOX_BORDER = 0.5;
-const TOTALS_SPLIT_OFFSET = COLUMN_OFFSETS[TABLE.totalsLabelSpan - 1]!;
+  const labelSpan = showsVat ? TABLE.totalsLabelSpan : TABLE.legacyTotalsLabelSpan;
+  return {
+    columns,
+    offsets,
+    totalsSplitOffset: offsets[labelSpan - 1]!,
+    totalsRows: showsVat ? TABLE.totalsRows : TABLE.legacyTotalsRows,
+    headerFill: showsVat ? COLOURS.tableHeaderFill : null,
+    headerInk: showsVat ? COLOURS.tableHeaderInk : COLOURS.ink,
+  };
+}
 
 /**
  * An absolutely-positioned run of text, placed by where its ink should start.
@@ -148,12 +176,36 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
     ['ACCOUNT NAME:', company.accountName],
     ['SORT CODE:', company.sortCode],
     ['ACCOUNT NO. :', company.accountNumber],
+    /**
+     * VAT NO., from the 3 December template.
+     *
+     * Conditional on the company record actually having one. Printing
+     * "VAT NO.:" with nothing after it on an invoice from a business that is
+     * not VAT registered would be worse than omitting it -- and an invoice
+     * issued before the number was recorded carries an empty snapshot, so it
+     * keeps rendering as the nine-line letterhead it was issued with.
+     */
+    ...(company.vatNumber
+      ? ([['VAT NO.:', company.vatNumber]] as Array<[string, string]>)
+      : []),
   ];
   const secondary: Array<[string, string]> = [
     ['PHONE NO. :', company.phoneNumber],
     ['WEB:', company.website],
     ['E-MAIL:', company.email],
   ];
+
+  /**
+   * Where the second group starts, measured from the end of the first.
+   *
+   * `primary` is six lines or seven depending on whether the business has a VAT
+   * number, so this cannot be a constant: with a fixed value the two groups
+   * overlap exactly when the VAT line is present.
+   */
+  const secondaryTop =
+    COMPANY_BLOCK.firstLineInkTop +
+    (primary.length - 1) * COMPANY_BLOCK.primaryPitch +
+    COMPANY_BLOCK.secondaryGap;
 
   return (
     <>
@@ -202,7 +254,7 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
         <TextBlock
           key={label}
           left={COMPANY_BLOCK.left}
-          inkTop={COMPANY_BLOCK.secondaryFirstLineInkTop + i * COMPANY_BLOCK.secondaryPitch}
+          inkTop={secondaryTop + i * COMPANY_BLOCK.secondaryPitch}
           fontSize={COMPANY_BLOCK.secondaryFontSize}
           nowrap
         >
@@ -244,13 +296,27 @@ function RuledBox({
 }
 
 function VehicleBox({ model }: { model: InvoiceRenderModel }) {
+  /**
+   * COLOR is printed only on an invoice issued under the previous template.
+   *
+   * The 3 December template drops the line and shortens the box to suit, so
+   * printing it there put "COLOR: ..." half outside the rule -- clipped text on
+   * a document that goes to a customer. The colour is still stored and still
+   * editable; it is part of the record of the job. It is simply not printed on
+   * the current template, and an invoice issued under the old one keeps its own
+   * three-line box for ever.
+   */
+  const legacy = !model.showsVat;
   const rows: Array<[string, string]> = [
     ['REGISTRATION NO.:', model.vehicle.registrationNumber],
     ['VEHICLE MODEL:', model.vehicle.vehicleModel],
-    ['COLOR:', model.vehicle.colour],
+    ...(legacy ? ([['COLOR:', model.vehicle.colour]] as Array<[string, string]>) : []),
   ];
   return (
-    <RuledBox top={RIGHT_COLUMN.vehicleBoxTop} height={RIGHT_COLUMN.vehicleBoxHeight}>
+    <RuledBox
+      top={legacy ? RIGHT_COLUMN.legacyVehicleBoxTop : RIGHT_COLUMN.vehicleBoxTop}
+      height={legacy ? RIGHT_COLUMN.legacyVehicleBoxHeight : RIGHT_COLUMN.vehicleBoxHeight}
+    >
       {rows.map(([label, value], i) => (
         <TextBlock
           key={label}
@@ -269,8 +335,12 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
 }
 
 function DeliverToBox({ model }: { model: InvoiceRenderModel }) {
+  const legacy = !model.showsVat;
   return (
-    <RuledBox top={RIGHT_COLUMN.deliverBoxTop} height={RIGHT_COLUMN.deliverBoxHeight}>
+    <RuledBox
+      top={legacy ? RIGHT_COLUMN.legacyDeliverBoxTop : RIGHT_COLUMN.deliverBoxTop}
+      height={legacy ? RIGHT_COLUMN.legacyDeliverBoxHeight : RIGHT_COLUMN.deliverBoxHeight}
+    >
       <TextBlock
         left={RIGHT_COLUMN.boxPaddingX}
         inkTop={RIGHT_COLUMN.deliverNameInkTop}
@@ -296,10 +366,10 @@ function DeliverToBox({ model }: { model: InvoiceRenderModel }) {
 }
 
 /** Vertical column rules, drawn over the header and items area only. */
-function ColumnRules({ height }: { height: number }) {
+function ColumnRules({ height, layout }: { height: number; layout: TableLayout }) {
   return (
     <>
-      {COLUMN_OFFSETS.slice(0, -1).map((offset) => (
+      {layout.offsets.slice(0, -1).map((offset) => (
         <div
           key={offset}
           style={{
@@ -326,6 +396,14 @@ function cellText(item: InvoiceRenderModel['items'][number], key: string): strin
       return item.quantity;
     case 'price':
       return formatAmount(item.pricePence);
+    case 'vatRate':
+      /**
+       * Printed as the template prints it: "20.00%", two decimals, with the
+       * percent sign. 0% is printed, not blanked -- a zero-rated line showing
+       * an empty VAT cell reads as an oversight, and a customer or an inspector
+       * cannot tell it apart from a line nobody rated.
+       */
+      return `${(item.vatRateBasisPoints / 100).toFixed(2)}%`;
     case 'value':
       return formatAmount(item.valuePence);
     default:
@@ -336,6 +414,7 @@ function cellText(item: InvoiceRenderModel['items'][number], key: string): strin
 function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderModel }) {
   const top = page.isFirstPage ? TABLE.top : CONTINUATION.tableTop;
   const headerAndItemsHeight = TABLE.headerHeight + page.itemsAreaHeight;
+  const layout = tableLayout(model.showsVat);
 
   return (
     <div
@@ -353,7 +432,7 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
       }}
     >
       <div style={{ position: 'relative', height: pt(headerAndItemsHeight) }}>
-        <ColumnRules height={headerAndItemsHeight} />
+        <ColumnRules height={headerAndItemsHeight} layout={layout} />
 
         {/* Column headings -- vertically centred, as Word's vAlign="center". */}
         <div
@@ -362,10 +441,15 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
             height: pt(TABLE.headerHeight),
             borderBottom: `${TABLE_BORDER}pt solid ${COLOURS.rule}`,
             boxSizing: 'border-box',
+            // The 3 December template fills this row navy (w:shd 17365D) and
+            // sets the headings in white. The previous template left it plain,
+            // so an invoice issued then still renders plain.
+            background: layout.headerFill ?? 'transparent',
+            color: layout.headerInk,
           }}
         >
-          {TABLE.columns.map((col, i) => {
-            const left = i === 0 ? 0 : COLUMN_OFFSETS[i - 1]!;
+          {layout.columns.map((col, i) => {
+            const left = i === 0 ? 0 : layout.offsets[i - 1]!;
             return (
               <div
                 key={col.key}
@@ -401,7 +485,7 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
         >
           {page.items.map((item, index) => (
             <div key={index} style={{ display: 'flex' }}>
-              {TABLE.columns.map((col, i) => (
+              {layout.columns.map((col) => (
                 <div
                   key={col.key}
                   style={{
@@ -421,14 +505,17 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
         </div>
       </div>
 
-      {/* Totals: label cell spans columns 1-4, amount cell spans 5-6. */}
+      {/* Totals. The label cell spans the first four columns; the amount cell
+          spans the rest -- three in the seven-column template, two in the six.
+          The labels come from the layout too, because the 3 December template
+          says "BALANCE PAID" where the previous one said "AMOUNT PAID". */}
       {page.showTotals ? (
         <div style={{ position: 'relative' }}>
           {(
             [
-              ['TOTAL AMOUNT', model.totalAmountPence],
-              ['AMOUNT PAID', model.amountPaidPence],
-              ['BALANCE DUE', model.balanceDuePence],
+              [layout.totalsRows[0]!, model.totalAmountPence],
+              [layout.totalsRows[1]!, model.amountPaidPence],
+              [layout.totalsRows[2]!, model.balanceDuePence],
             ] as Array<[string, number]>
           ).map(([label, amount]) => (
             <div
@@ -445,7 +532,7 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
                   position: 'absolute',
                   left: 0,
                   top: 0,
-                  width: pt(TOTALS_SPLIT_OFFSET),
+                  width: pt(layout.totalsSplitOffset),
                   height: '100%',
                   display: 'flex',
                   alignItems: 'center',
@@ -460,7 +547,7 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
               <div
                 style={{
                   position: 'absolute',
-                  left: pt(TOTALS_SPLIT_OFFSET),
+                  left: pt(layout.totalsSplitOffset),
                   top: 0,
                   width: pt(TABLE_BORDER),
                   height: '100%',
@@ -470,7 +557,7 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
               <div
                 style={{
                   position: 'absolute',
-                  left: pt(TOTALS_SPLIT_OFFSET),
+                  left: pt(layout.totalsSplitOffset),
                   top: 0,
                   right: 0,
                   height: '100%',
@@ -580,7 +667,11 @@ export function InvoicePageView({
           <VehicleBox model={model} />
           <TextBlock
             left={RIGHT_COLUMN.captionLeft}
-            inkTop={RIGHT_COLUMN.deliverToCaptionInkTop}
+            inkTop={
+              model.showsVat
+                ? RIGHT_COLUMN.deliverToCaptionInkTop
+                : RIGHT_COLUMN.legacyDeliverToCaptionInkTop
+            }
             fontSize={RIGHT_COLUMN.labelFontSize}
             bold
             nowrap

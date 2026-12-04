@@ -40,18 +40,30 @@ const COMPANY_FIELDS: Array<{ name: keyof CompanyFormValues; label: string; hint
   { name: 'email', label: 'E-mail address' },
 ];
 
+/**
+ * One settings group, or both.
+ *
+ * The page groups settings under headings, and these two are the editable
+ * groups, so each is rendered on its own rather than as a fixed pair. They were
+ * always independent -- separate values, separate endpoints, separate save
+ * buttons -- so splitting them costs nothing and lets each group's save banner
+ * appear next to the fields it refers to, instead of at the top of the page
+ * where it may be off screen by the time you press Save.
+ */
 export function SettingsForm({
   company,
   calculation,
   rules,
   confirmedAt,
   canEdit,
+  section = 'both',
 }: {
   company: CompanyFormValues;
   calculation: CalculationFormValues;
   rules: CalculationRule[];
   confirmedAt: string | null;
   canEdit: boolean;
+  section?: 'company' | 'calculation' | 'both';
 }) {
   const router = useRouter();
   const [values, setValues] = React.useState(company);
@@ -105,6 +117,9 @@ export function SettingsForm({
     }
   }
 
+  const showCompany = section === 'company' || section === 'both';
+  const showCalculation = section === 'calculation' || section === 'both';
+
   const set = (name: keyof CompanyFormValues) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setValues((v) => ({ ...v, [name]: e.target.value }));
 
@@ -116,12 +131,15 @@ export function SettingsForm({
         <Alert tone="info">
           <span className="flex items-center gap-2">
             <Lock className="h-4 w-4" />
-            These are the details printed on every invoice. Only an administrator can change them.
+            {showCompany
+              ? 'These are the details printed on every invoice. Only an administrator can change them.'
+              : 'Only an administrator can change how invoices are calculated.'}
           </span>
         </Alert>
       ) : null}
 
       {/* ---------------------------------------------- Calculation rule */}
+      {showCalculation ? (
       <Card>
         <CardHeader>
           <CardTitle>Invoice calculation rule</CardTitle>
@@ -216,8 +234,10 @@ export function SettingsForm({
           </CardFooter>
         ) : null}
       </Card>
+      ) : null}
 
       {/* ------------------------------------------------ Company details */}
+      {showCompany ? (
       <Card>
         <CardHeader>
           <CardTitle>Company information</CardTitle>
@@ -295,6 +315,7 @@ export function SettingsForm({
           </CardFooter>
         ) : null}
       </Card>
+      ) : null}
     </div>
   );
 }

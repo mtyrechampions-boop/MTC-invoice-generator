@@ -34,13 +34,21 @@ function sampleModel(overrides?: Partial<InvoiceRenderModel>): InvoiceRenderMode
         pricePence: 5_500,
         valuePence: 22_000,
         grossPence: 22_000,
+        vatRateBasisPoints: 0,
+        vatPence: 0,
       },
     ],
     totalAmountPence: 22_000,
+    totalValuePence: 22_000,
+    totalVatPence: 0,
     amountPaidPence: 0,
     balanceDuePence: 22_000,
     status: 'finalised',
+    // The no-VAT rule, deliberately: these tests check the six-column template
+    // an already-issued invoice must keep rendering through. The seven-column
+    // VAT template has its own tests.
     calculationRuleId: 'gross-equals-value',
+    showsVat: false,
     ...overrides,
   };
 }
@@ -85,9 +93,9 @@ describe('invoice HTML', () => {
     // figures, so a stray VAT multiplier or a double-rounding would show up.
     const model = sampleModel({
       items: [
-        { partNumber: 'TYRE-205', description: '205/55R16', quantity: '4', pricePence: 5_500, valuePence: 22_000, grossPence: 22_000 },
-        { partNumber: '', description: 'Mobile fitting', quantity: '1', pricePence: 2_000, valuePence: 2_000, grossPence: 2_000 },
-        { partNumber: 'VALVE', description: 'Valve', quantity: '2.5', pricePence: 1_234, valuePence: 3_085, grossPence: 3_085 },
+        { partNumber: 'TYRE-205', description: '205/55R16', quantity: '4', pricePence: 5_500, valuePence: 22_000, grossPence: 22_000, vatRateBasisPoints: 0, vatPence: 0 },
+        { partNumber: '', description: 'Mobile fitting', quantity: '1', pricePence: 2_000, valuePence: 2_000, grossPence: 2_000, vatRateBasisPoints: 0, vatPence: 0 },
+        { partNumber: 'VALVE', description: 'Valve', quantity: '2.5', pricePence: 1_234, valuePence: 3_085, grossPence: 3_085, vatRateBasisPoints: 0, vatPence: 0 },
       ],
       totalAmountPence: 27_085,
       amountPaidPence: 10_000,
@@ -167,6 +175,8 @@ describe('PDF generation', () => {
       pricePence: 1_000,
       valuePence: 1_000,
       grossPence: 1_000,
+      vatRateBasisPoints: 0,
+      vatPence: 0,
     }));
 
     const pdf = await generateInvoicePdf(

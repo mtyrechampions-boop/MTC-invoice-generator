@@ -560,3 +560,62 @@ describe('administrators cannot lock the company out', () => {
     expect(after!.mustChangePassword).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Credentials must never reach a URL.
+// ---------------------------------------------------------------------------
+
+describe('the sign-in and registration forms', () => {
+  /**
+   * A form element with no `method` defaults to GET. These forms submit through
+   * React, so in normal use the default never applies -- but a submit that
+   * happens before hydration, or after a hydration error, falls back to it, and
+   * then the password is sent as a query parameter: into the address bar, the
+   * browser history, the Referer header and every access log on the way.
+   *
+   * This was found by a screenshot script clicking the button a fraction too
+   * early, which is exactly the real-world case. It is asserted on the source
+   * because that is where the mistake is made.
+   */
+  it('declare method="post", so an early submit cannot put a password in the URL', async () => {
+    const { readFile } = await import('node:fs/promises');
+
+    for (const path of [
+      'src/app/(auth)/login/LoginForm.tsx',
+      'src/app/(auth)/register/RegisterForm.tsx',
+    ]) {
+      const source = await readFile(path, 'utf8');
+      const forms = source.match(/<form[^>]*>/g) ?? [];
+      expect(forms.length, `${path} should contain a form`).toBeGreaterThan(0);
+      for (const form of forms) {
+        expect(form, `${path}: ${form}`).toMatch(/method=("|'|\{")post/i);
+      }
+    }
+  });
+
+  it('never put a password field in a GET form anywhere in the application', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+
+    async function walk(dir: string): Promise<string[]> {
+      const entries = await readdir(dir, { withFileTypes: true });
+      const files: string[] = [];
+      for (const entry of entries) {
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) files.push(...(await walk(full)));
+        else if (/\.tsx$/.test(entry.name)) files.push(full);
+      }
+      return files;
+    }
+
+    const offenders: string[] = [];
+    for (const file of await walk('src')) {
+      const source = await readFile(file, 'utf8');
+      if (!/type="password"/.test(source)) continue;
+      for (const form of source.match(/<form[^>]*>/g) ?? []) {
+        if (!/method=("|'|\{")post/i.test(form)) offenders.push(`${file}: ${form}`);
+      }
+    }
+
+    expect(offenders).toEqual([]);
+  });
+});

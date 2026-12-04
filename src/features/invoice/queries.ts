@@ -21,8 +21,23 @@ function escapeRegex(input: string): string {
  * is escaped before it becomes a regex, so a search term cannot turn into an
  * operator or a catastrophic pattern.
  */
-export function buildInvoiceFilter(query: InvoiceQuery, viewerId?: string): FilterQuery<InvoiceDoc> {
-  const filter: FilterQuery<InvoiceDoc> = {};
+/**
+ * The list query with sorting optional.
+ *
+ * Most callers want the default order and should not have to say so. Only the
+ * history page, which has clickable column headers, passes a sort.
+ */
+export type InvoiceListQuery = Omit<InvoiceQuery, 'sort' | 'dir'> &
+  Partial<Pick<InvoiceQuery, 'sort' | 'dir'>>;
+
+export function buildInvoiceFilter(
+  query: InvoiceListQuery,
+  viewerId?: string,
+): FilterQuery<InvoiceDoc> {
+  // A soft-deleted invoice is excluded from every listing and every figure, by
+  // default and without the caller having to remember. The record is still
+  // there; it is simply not part of the business's current books.
+  const filter: FilterQuery<InvoiceDoc> = { deletedAt: null };
 
   if (query.status !== 'all') filter.status = query.status;
   if (query.mine && viewerId) filter.createdBy = viewerId;
@@ -84,15 +99,73 @@ export interface InvoicePage {
   pageCount: number;
 }
 
-export async function listInvoices(query: InvoiceQuery, viewerId?: string): Promise<InvoicePage> {
+/**
+ * May this viewer delete this invoice?
+ *
+ * Two different rules, because they are two different acts. A draft is the
+ * employee's own working copy, so they may throw it away. An issued invoice has
+ * a number a customer has seen, so taking it out of the books is a superadmin's
+ * decision. With no viewer -- a context that did not supply one -- the answer is
+ * no, because a missing session should never read as permission.
+ */
+function canDeleteRow(
+  status: string,
+  createdBy: string,
+  viewer?: { id: string; role: 'superadmin' | 'employee' },
+): boolean {
+  if (!viewer) return false;
+  if (status === 'draft') return viewer.role === 'superadmin' || viewer.id === createdBy;
+  return viewer.role === 'superadmin';
+}
+
+/**
+ * Turn a validated sort key into a Mongo sort document.
+ *
+ * Each sort ends with a tie-breaker so paging is stable: without one, two
+ * invoices with the same date can swap places between page 1 and page 2, and a
+ * row then appears twice or not at all. `_id` serves, being unique and always
+ * present.
+ */
+function sortStage(
+  sort: InvoiceQuery['sort'],
+  dir: InvoiceQuery['dir'],
+): Record<string, 1 | -1> {
+  const d: 1 | -1 = dir === 'asc' ? 1 : -1;
+  switch (sort) {
+    case 'number':
+      return { invoiceNumber: d, createdAt: d, _id: d };
+    case 'customer':
+      return { 'customerDetails.name': d, _id: d };
+    case 'total':
+      return { totalAmountPence: d, _id: d };
+    case 'balance':
+      return { balanceDuePence: d, _id: d };
+    case 'status':
+      return { status: d, invoiceDate: -1, _id: -1 };
+    case 'created':
+      return { createdAt: d, _id: d };
+    case 'updated':
+      return { updatedAt: d, _id: d };
+    case 'date':
+    default:
+      // The order the list has always used: newest invoice first, and a draft
+      // (which has no number) ordered by when it was created.
+      return { invoiceDate: d, invoiceNumber: d, createdAt: d, _id: d };
+  }
+}
+
+export async function listInvoices(
+  query: InvoiceListQuery,
+  viewerId?: string,
+  viewer?: { id: string; role: 'superadmin' | 'employee' },
+): Promise<InvoicePage> {
   await connectToDatabase();
   const filter = buildInvoiceFilter(query, viewerId);
 
   const [total, docs] = await Promise.all([
     Invoice.countDocuments(filter),
     Invoice.find(filter)
-      // Finalised invoices sort by number; drafts have none, so createdAt breaks the tie.
-      .sort({ invoiceDate: -1, invoiceNumber: -1, createdAt: -1 })
+      .sort(sortStage(query.sort ?? 'date', query.dir ?? 'desc'))
       .skip((query.page - 1) * query.pageSize)
       .limit(query.pageSize)
       .lean(),
@@ -116,8 +189,11 @@ export async function listInvoices(query: InvoiceQuery, viewerId?: string): Prom
       balanceDuePence: d.balanceDuePence,
       status: d.status as 'draft' | 'finalised' | 'void',
       createdAtISO: new Date(d.createdAt as unknown as Date).toISOString(),
-      hasPdf: Boolean(d.pdfFileId),
+      hasPdf: Boolean(d.pdfFileId || d.pdfStorage?.publicId),
       createdByName: nameById.get(String(d.createdBy)) ?? 'Unknown',
+      createdById: String(d.createdBy),
+      updatedAtISO: new Date((d.updatedAt ?? d.createdAt) as unknown as Date).toISOString(),
+      canDelete: canDeleteRow(d.status as string, String(d.createdBy), viewer),
     })),
     total,
     page: query.page,
@@ -177,6 +253,17 @@ export interface DashboardStats {
   /** Every invoice record of any status, so the figures above can be reconciled. */
   totalRecords: number;
   totalInvoicedPence: number;
+  /**
+   * Net of VAT, and the VAT itself.
+   *
+   * Summed from what each invoice actually recorded, so an invoice issued under
+   * the old no-VAT rule contributes nothing to the VAT figure and its full
+   * amount to the net -- which is the truth about it. `totalVatPence` falls
+   * back to the derived tax figure for an invoice stored before the field
+   * existed, so a VAT invoice issued in the gap is not reported as zero-rated.
+   */
+  totalNetPence: number;
+  totalVatPence: number;
   totalPaidPence: number;
   totalOutstandingPence: number;
   invoicesThisMonth: number;
@@ -222,10 +309,16 @@ export async function dashboardStats(
   const monthStart = monthStartUTC(now);
   const rangeStart = range.months === null ? null : monthStartUTC(now, range.months - 1);
 
-  /** Added to a $match stage to narrow it to the window; empty for all time. */
-  const inRange: FilterQuery<InvoiceDoc> = rangeStart
-    ? { invoiceDate: { $gte: rangeStart } }
-    : {};
+  /**
+   * Added to every $match so each figure covers the same set of invoices: those
+   * inside the window, and not deleted. `deletedAt: null` is in here rather than
+   * in each stage because a figure that forgot it would quietly disagree with the
+   * history page, and a dashboard that disagrees with the list is worse than one
+   * that is simply wrong.
+   */
+  const scope: FilterQuery<InvoiceDoc> = rangeStart
+    ? { deletedAt: null, invoiceDate: { $gte: rangeStart } }
+    : { deletedAt: null };
 
   const [totals, monthly, series, payment, draftCount, voidCount, totalRecords, earliest] =
     await Promise.all([
@@ -233,15 +326,22 @@ export async function dashboardStats(
       _id: null;
       count: number;
       invoiced: number;
+      net: number;
+      vat: number;
       paid: number;
       outstanding: number;
     }>([
-      { $match: { status: 'finalised', ...inRange } },
+      { $match: { status: 'finalised', ...scope } },
       {
         $group: {
           _id: null,
           count: { $sum: 1 },
           invoiced: { $sum: '$totalAmountPence' },
+          // ifNull, not a plain field: an invoice written before these fields
+          // existed has neither, and summing a missing field as zero would
+          // under-report the net by the whole of that invoice.
+          net: { $sum: { $ifNull: ['$totalValuePence', '$totalAmountPence'] } },
+          vat: { $sum: { $ifNull: ['$totalVatPence', { $ifNull: ['$totalTaxPence', 0] }] } },
           paid: { $sum: '$amountPaidPence' },
           // A credit balance (overpayment) is not money owed, so it is floored
           // at zero rather than netted off another invoice's debt.
@@ -252,11 +352,11 @@ export async function dashboardStats(
     Invoice.aggregate<{ _id: null; count: number; invoiced: number }>([
       // "This month" is always the calendar month, whatever the window is: it
       // answers a different question from the window totals.
-      { $match: { status: 'finalised', invoiceDate: { $gte: monthStart } } },
+      { $match: { status: 'finalised', deletedAt: null, invoiceDate: { $gte: monthStart } } },
       { $group: { _id: null, count: { $sum: 1 }, invoiced: { $sum: '$totalAmountPence' } } },
     ]),
     Invoice.aggregate<{ _id: string; count: number; invoiced: number; paid: number }>([
-      { $match: { status: 'finalised', ...inRange } },
+      { $match: { status: 'finalised', ...scope } },
       {
         $group: {
           // Grouped in UTC, the same basis the invoice date is stored on, so a
@@ -270,7 +370,7 @@ export async function dashboardStats(
       { $sort: { _id: -1 } },
     ]),
     Invoice.aggregate<{ _id: 'paid' | 'partially-paid' | 'unpaid'; count: number }>([
-      { $match: { status: 'finalised', ...inRange } },
+      { $match: { status: 'finalised', ...scope } },
       {
         $project: {
           state: {
@@ -288,13 +388,13 @@ export async function dashboardStats(
       },
       { $group: { _id: '$state', count: { $sum: 1 } } },
     ]),
-    Invoice.countDocuments({ status: 'draft', ...inRange }),
-    Invoice.countDocuments({ status: 'void', ...inRange }),
-    Invoice.countDocuments({ ...inRange }),
+    Invoice.countDocuments({ status: 'draft', ...scope }),
+    Invoice.countDocuments({ status: 'void', ...scope }),
+    Invoice.countDocuments({ ...scope }),
     // Only needed to decide where the "all time" chart should start.
     rangeStart
       ? Promise.resolve(null)
-      : Invoice.findOne({ status: 'finalised' })
+      : Invoice.findOne({ status: 'finalised', deletedAt: null })
           .sort({ invoiceDate: 1 })
           .select('invoiceDate')
           .lean(),
@@ -342,6 +442,8 @@ export async function dashboardStats(
     totalVoided: voidCount,
     totalRecords,
     totalInvoicedPence: t?.invoiced ?? 0,
+    totalNetPence: t?.net ?? 0,
+    totalVatPence: t?.vat ?? 0,
     totalPaidPence: t?.paid ?? 0,
     totalOutstandingPence: t?.outstanding ?? 0,
     invoicesThisMonth: m?.count ?? 0,
@@ -391,6 +493,9 @@ const ACTION_LABELS: Record<string, string> = {
   'invoice.duplicate': 'duplicated an invoice',
   'invoice.pdf-download': 'downloaded an invoice PDF',
   'invoice.pdf-regenerate': 'regenerated an invoice PDF',
+  'invoice.pdf-cleanup-failed': 'could not clean up a stored invoice PDF',
+  'invoice.delete': 'deleted an invoice',
+  'invoice.restore': 'restored a deleted invoice',
   'settings.update': 'updated the company settings',
   'settings.calculation-rule-confirm': 'confirmed the invoice calculation rule',
 };

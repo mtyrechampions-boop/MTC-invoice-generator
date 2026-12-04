@@ -1,14 +1,14 @@
-import { NextResponse } from 'next/server';
 import { route, ok, fail } from '@/lib/api';
 import { objectId } from '@/lib/validation';
 import { requirePermission } from '@/lib/permissions';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
-import { loadPdf, storePdf, getPdfFileInfo } from '@/lib/gridfs';
+import { getPdfFileInfo } from '@/lib/gridfs';
 import { generateInvoicePdf } from '@/lib/pdf';
 import { invoiceToRenderModel } from '@/features/invoice/service';
+import { storeInvoicePdf, rollbackStoredPdf } from '@/features/invoice/pdf-storage';
+import { serveStoredInvoicePdf } from '@/features/invoice/serve-pdf';
 import { recordAudit } from '@/lib/audit';
-import { pdfFilename } from '@/lib/utils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,66 +21,37 @@ export const maxDuration = 60;
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
- * Authenticated PDF download.
+ * View or download the stored invoice PDF.
  *
- * GridFS files have no public URL: the only way to the bytes is through this
- * handler, which re-checks the session and permission on every request. The
- * response is explicitly marked private and no-store so a shared proxy or the
- * browser's disk cache cannot retain a customer's invoice.
+ * `?inline=1` serves it for viewing in the browser; anything else serves it as a
+ * download. `/api/invoices/[id]/download` is the same thing with the attachment
+ * disposition fixed, for links and buttons.
+ *
+ * The browser is never given a storage URL of any kind — not a database id, and
+ * not a Cloudinary link — because a URL that works without a session can be
+ * forwarded, logged by a proxy or pasted into a ticket. The bytes are fetched
+ * server-side and streamed through this handler, which re-checks the session and
+ * permission on every request.
+ *
+ * Nothing is rendered here. An issued invoice is a fixed document that has been
+ * sent to someone; re-rendering it on download would risk handing out a second,
+ * subtly different copy under the same invoice number.
  */
 export const GET = route(async (request, ctx: Ctx) => {
-  const user = await requirePermission('invoice:download');
   const { id } = await ctx.params;
-  objectId.parse(id);
-
-  await connectToDatabase();
-  const invoice = await Invoice.findById(id);
-  if (!invoice) return fail('Invoice not found.', 404);
-
-  if (!invoice.pdfFileId) {
-    return fail(
-      invoice.status === 'draft'
-        ? 'This invoice is still a draft, so no PDF has been issued yet.'
-        : 'No PDF is stored for this invoice.',
-      404,
-    );
-  }
-
-  const info = await getPdfFileInfo(invoice.pdfFileId);
-  if (!info) return fail('The stored PDF could not be found.', 404);
-
-  const pdf = await loadPdf(invoice.pdfFileId);
-  const filename = pdfFilename(invoice.invoiceNumber ?? 0);
-
-  await recordAudit({
-    action: 'invoice.pdf-download',
-    user,
-    invoiceId: id,
-    metadata: { invoiceNumber: invoice.invoiceNumber },
-  });
-
-  const disposition = new URL(request.url).searchParams.get('inline') === '1'
-    ? 'inline'
-    : 'attachment';
-
-  return new NextResponse(new Uint8Array(pdf), {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Length': String(pdf.length),
-      'Content-Disposition': `${disposition}; filename="${filename}"`,
-      'Cache-Control': 'private, no-store, max-age=0',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  const inline = new URL(request.url).searchParams.get('inline') === '1';
+  return serveStoredInvoicePdf(id, inline ? 'inline' : 'attachment');
 });
 
 /**
  * Regenerate the PDF for a finalised invoice.
  *
- * The previous file is deliberately left in GridFS: the revision counter goes up
- * and the invoice points at the new file, but the document that was already sent
- * to a customer is never destroyed.
+ * The previous file is deliberately kept in both stores: the revision counter
+ * goes up and the invoice points at the new PDF, but the document that was
+ * already sent to a customer is never destroyed or overwritten. That is why a
+ * regenerated PDF gets its own Cloudinary public id rather than replacing the
+ * old asset -- so a failed regeneration cannot leave the invoice pointing at a
+ * half-written file, and the superseded copy is still there to produce.
  */
 export const POST = route(async (_request, ctx: Ctx) => {
   const user = await requirePermission('invoice:void'); // superadmin-only capability
@@ -99,25 +70,65 @@ export const POST = route(async (_request, ctx: Ctx) => {
 
   const model = await invoiceToRenderModel(invoice);
   const pdf = await generateInvoicePdf(model);
-  const fileId = await storePdf(pdfFilename(invoice.invoiceNumber ?? 0), pdf, {
-    invoiceNumber: invoice.invoiceNumber ?? 0,
+
+  // compress -> validate -> store -> upload -> verify, before the invoice is
+  // touched at all.
+  const stored = await storeInvoicePdf(pdf, {
     invoiceId: id,
+    invoiceNumber: invoice.invoiceNumber ?? 0,
     generatedBy: user.id,
-    generatedAt: new Date().toISOString(),
     calculationRuleId: invoice.calculationRuleId,
     calculationVersion: invoice.calculationVersion,
     revision,
   });
 
-  invoice.set({ pdfFileId: fileId, pdfGeneratedAt: new Date(), updatedBy: user.id });
-  await invoice.save();
+  try {
+    invoice.set({
+      pdfFileId: stored.gridFsFileId,
+      pdfGeneratedAt: new Date(),
+      pdfStorage: stored.cloudinary,
+      pdfStorageError: stored.cloudinaryError,
+      updatedBy: user.id,
+    });
+    await invoice.save();
+  } catch (err) {
+    // The new PDF is uploaded but nothing references it. Take it back out, or
+    // the storage account accumulates files no invoice points at. The previous
+    // revision is untouched, so the invoice still downloads as it did before.
+    const problems = await rollbackStoredPdf(stored);
+    for (const problem of problems) {
+      await recordAudit({
+        action: 'invoice.pdf-cleanup-failed',
+        user,
+        invoiceId: id,
+        metadata: { problem },
+      }).catch(() => undefined);
+    }
+    throw err;
+  }
 
   await recordAudit({
     action: 'invoice.pdf-regenerate',
     user,
     invoiceId: id,
-    metadata: { invoiceNumber: invoice.invoiceNumber, revision },
+    metadata: {
+      invoiceNumber: invoice.invoiceNumber,
+      revision,
+      compression: stored.compressionStatus,
+      storedBytes: stored.storedSize,
+    },
   });
 
-  return ok({ ok: true, revision });
+  return ok({
+    ok: true,
+    revision,
+    compression: {
+      status: stored.compressionStatus,
+      detail: stored.compressionDetail,
+      originalSize: stored.originalSize,
+      storedSize: stored.storedSize,
+    },
+    cloudinary: stored.cloudinary ? { publicId: stored.cloudinary.publicId } : null,
+    cloudinaryError: stored.cloudinaryError,
+  });
 });

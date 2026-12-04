@@ -8,6 +8,7 @@ import {
 } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
 import { InvoiceTable } from '@/components/invoices/InvoiceTable';
+import { DraftSearch } from '@/components/invoices/DraftSearch';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,20 +17,32 @@ export const metadata = { title: 'Draft invoices' };
 export default async function DraftsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; mine?: string }>;
+  searchParams: Promise<{
+    page?: string;
+    mine?: string;
+    search?: string;
+    sort?: string;
+    dir?: string;
+  }>;
 }) {
   const user = await requirePermission('invoice:read-own');
-  const { page: pageParam, mine } = await searchParams;
+  const { page: pageParam, mine, search, sort, dir } = await searchParams;
 
   const onlyMine = mine !== '0';
+  // Parsed by the same schema the history page uses, so an unrecognised sort or
+  // an over-long search falls back to a safe default rather than reaching the
+  // database.
   const query = invoiceQuerySchema.parse({
     status: 'draft',
+    search: search ?? undefined,
     page: pageParam ?? '1',
     pageSize: '50',
     mine: onlyMine ? 'true' : 'false',
+    sort: sort ?? undefined,
+    dir: dir ?? undefined,
   });
 
-  const page = await listInvoices(query, user.id);
+  const page = await listInvoices(query, user.id, user);
 
   return (
     <div className="mx-auto max-w-[1200px]">
@@ -61,14 +74,19 @@ export default async function DraftsPage({
             {onlyMine ? "Show everyone's drafts" : 'Show only my drafts'}
           </Link>
         </CardHeader>
+        <DraftSearch />
         <InvoiceTable
           rows={page.rows}
           showCreatedAt
+          showUpdatedAt
+          sortable
           emptyTitle="No drafts"
           emptyDescription={
-            onlyMine
-              ? 'Invoices you save as a draft will appear here until you finalise them.'
-              : 'Nobody has an unfinished invoice at the moment.'
+            query.search
+              ? 'No draft matches that search. Try a different invoice number, customer name or registration.'
+              : onlyMine
+                ? 'Invoices you save as a draft will appear here until you finalise them.'
+                : 'Nobody has an unfinished invoice at the moment.'
           }
           emptyAction={
             <Link href="/dashboard/invoices/new" className={buttonVariants()}>

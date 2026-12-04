@@ -20,6 +20,7 @@
  *   node scripts/responsive.mjs
  */
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { ensureVerifyBuild, verifyServerEnv } from './lib/verify-build.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -69,6 +70,17 @@ await new Promise((resolve, reject) => {
 rmSync(SHOTS, { recursive: true, force: true });
 mkdirSync(SHOTS, { recursive: true });
 
+/**
+ * Build first, into .next-verify.
+ *
+ * Never into .next: that directory belongs to `next dev`, and a build landing
+ * there leaves an open dev server serving a stylesheet that no longer exists,
+ * which is what made the dashboard lose its styling. It also means this script
+ * no longer depends on someone having run `npm run build` first, so it cannot
+ * run against a stale or half-written build.
+ */
+await ensureVerifyBuild();
+
 const rs = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
 const uri = rs.getUri();
 
@@ -80,6 +92,7 @@ const env = {
   APP_URL: `http://127.0.0.1:${PORT}`,
   PORT: String(PORT),
   NODE_ENV: 'production',
+  NEXT_DIST_DIR: '.next-verify',
 };
 
 const server = spawn(

@@ -84,7 +84,17 @@ export function RegisterForm() {
   return (
     <Card>
       <CardContent className="pt-5">
-        <form onSubmit={onSubmit} noValidate>
+        {/*
+          method="post" matters even though onSubmit handles the real submission.
+          Without it the element's default method is GET, so a submit that lands
+          before React has hydrated -- a fast typist on a slow connection, or a
+          hydration error -- sends the e-mail and the PASSWORD as query
+          parameters. That puts the password in the address bar, in browser
+          history, in the Referer header and in any proxy or server access log.
+          With method="post" the same early submit carries the credentials in a
+          request body instead, where they are not recorded.
+        */}
+        <form method="post" onSubmit={onSubmit} noValidate>
           {error ? (
             <Alert tone="danger" className="mb-4">
               {error}

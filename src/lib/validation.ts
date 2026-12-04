@@ -127,12 +127,35 @@ export const userQuerySchema = z.object({
 // Invoices
 // --------------------------------------------------------------------------
 
+/**
+ * A VAT rate as the form sends it: a percentage, e.g. "20", "20.00", "0", "5".
+ *
+ * Converted to basis points here, once, at the edge. The rest of the
+ * application deals only in integer basis points, because a rate held as a
+ * floating-point percentage is a rate that eventually produces 19.999999% and a
+ * bill that is a penny out.
+ *
+ * Empty or absent means "use the invoice default" and stays undefined -- which
+ * is NOT the same as "0", a real rate meaning zero-rated.
+ */
+export const vatRateBasisPoints = z
+  .union([z.string(), z.number()])
+  .transform((v) => String(v).trim().replace(/%/g, '').trim())
+  .refine((v) => v === '' || /^\d{1,3}(\.\d{1,2})?$/.test(v), {
+    message: 'Enter a VAT rate as a percentage, for example 20 or 5.',
+  })
+  .transform((v) => (v === '' ? undefined : Math.round(Number(v) * 100)))
+  .refine((v) => v === undefined || (v >= 0 && v <= 10_000), {
+    message: 'VAT rate must be between 0% and 100%.',
+  });
+
 export const invoiceItemSchema = z.object({
   partNumber: optionalText(80),
   description: optionalText(400),
   quantity: quantityString,
   price: moneyString,
   grossOverride: moneyString.optional(),
+  vatRateBasisPoints: vatRateBasisPoints.optional(),
 });
 
 export const invoiceDraftSchema = z.object({
@@ -148,6 +171,17 @@ export const invoiceDraftSchema = z.object({
   }),
   items: z.array(invoiceItemSchema).max(200, 'An invoice may have at most 200 lines.').default([]),
   amountPaid: moneyString,
+  /**
+   * The invoice-level VAT rate: what a line falls back to when it carries no
+   * rate of its own.
+   *
+   * Optional. Absent means "use the rate configured in Settings", which is what
+   * every request sent before this field existed means, so an older client and
+   * a saved draft both keep working. Present, it applies to THIS invoice only
+   * and is recorded on it, so changing the Settings default later cannot
+   * re-rate an invoice that has already been saved.
+   */
+  vatRateBasisPoints: vatRateBasisPoints.optional(),
 });
 
 export type InvoiceDraftInput = z.infer<typeof invoiceDraftSchema>;
@@ -199,6 +233,18 @@ export const invoiceQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2200).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(5).max(100).default(25),
+  /**
+   * Sorting. An enum rather than a field name, because a sort key taken from a
+   * URL and handed to the database is a way to order by -- and so infer things
+   * about -- fields the caller was never meant to touch. Anything unrecognised
+   * falls back to the default instead of erroring: a stale or hand-edited sort
+   * link should still show the list.
+   */
+  sort: z
+    .enum(['date', 'number', 'customer', 'total', 'balance', 'status', 'created', 'updated'])
+    .default('date')
+    .catch('date'),
+  dir: z.enum(['asc', 'desc']).default('desc').catch('desc'),
   // NOT z.coerce.boolean(): that turns the string "false" into true, because
   // Boolean("false") is true. Query strings arrive as text, so parse explicitly.
   mine: z
@@ -224,6 +270,51 @@ export const companySettingsSchema = z.object({
   footerPromoLine: nonEmpty(300, 'Promotional line'),
   footerAddressLine: nonEmpty(300, 'Address line'),
 });
+
+/**
+ * VAT configuration.
+ *
+ * The rate list is validated as a set: at least one rate, no duplicates, each
+ * within range, and the default must be one of them. That last rule is the one
+ * that matters -- a default that is not in the list would populate every new
+ * line with a rate the employee cannot see or re-select.
+ */
+export const vatSettingsSchema = z
+  .object({
+    defaultVatRatePercent: z.coerce.number().min(0).max(100),
+    vatRatesPercent: z
+      .array(z.coerce.number().min(0).max(100))
+      .min(1, 'Keep at least one VAT rate.')
+      .max(20, 'That is more VAT rates than this application supports.'),
+    vatNumber: z.string().trim().max(40).default(''),
+  })
+  .transform((v) => {
+    const defaultVatRateBasisPoints = Math.round(v.defaultVatRatePercent * 100);
+    return {
+      vatNumber: v.vatNumber,
+      defaultVatRateBasisPoints,
+      /**
+       * The default is folded into the suggested rates rather than checked
+       * against them.
+       *
+       * The default is typed in, not chosen from the list, so requiring it to
+       * already be in the list would reject a perfectly good percentage and
+       * make the administrator add it twice. Including it keeps the two
+       * coherent -- the rate every new line starts at is always one of the
+       * rates the editor offers -- without restricting what can be typed.
+       */
+      vatRatesBasisPoints: [
+        ...new Set([
+          ...v.vatRatesPercent.map((r) => Math.round(r * 100)),
+          defaultVatRateBasisPoints,
+        ]),
+      ].sort((a, b) => a - b),
+    };
+  })
+  .refine((v) => v.vatRatesBasisPoints.length <= 20, {
+    message: 'That is more VAT rates than this application supports.',
+    path: ['vatRatesPercent'],
+  });
 
 export const calculationSettingsSchema = z.object({
   calculationRuleId: z.enum(

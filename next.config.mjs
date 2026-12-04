@@ -33,11 +33,46 @@ function contentSecurityPolicy(isProduction) {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
+/**
+ * Where the build output goes.
+ *
+ * THIS IS THE FIX FOR THE DASHBOARD LOSING ITS STYLING.
+ *
+ * `next dev` serves the application out of the build directory and holds that
+ * directory's manifests in memory: the stylesheet URL it has already sent to the
+ * browser, and the client-component manifest the server needs to render a page.
+ * A `next build` deletes that directory and writes a fresh one with different
+ * content hashes. The dev server does not notice, so from that moment it serves
+ * markup that references a stylesheet which no longer exists -- and the browser
+ * renders unstyled HTML. It persists until the dev server is restarted, which is
+ * exactly why it looked intermittent and why a refresh did not cure it.
+ *
+ * This project makes that collision easy to hit: `npm run screenshots`,
+ * `verify:responsive`, `verify:template` and `scripts/smoke.mjs` all run a
+ * production build. Any one of them, run while a dev server was open, broke the
+ * dev server's styling.
+ *
+ * So those scripts now set NEXT_DIST_DIR and build into their own directory. The
+ * dev server keeps `.next` to itself and nothing else writes to it. Reproduced
+ * and verified by `npm run verify:css`.
+ */
+const distDir = process.env.NEXT_DIST_DIR?.trim() || '.next';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir,
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ['mongoose', 'playwright-core', 'playwright', '@sparticuz/chromium'],
+  serverExternalPackages: [
+    'mongoose',
+    'playwright-core',
+    'playwright',
+    '@sparticuz/chromium',
+    // The Cloudinary SDK is CommonJS and reaches for Node's own https stack.
+    // Left to the bundler it works, but externalising it keeps the server
+    // runtime it expects rather than a rewritten copy of it.
+    'cloudinary',
+  ],
   /**
    * The serverless Chromium pack is a set of brotli archives, not JavaScript,
    * so Next's tracer does not see them as imports. They have to be named
