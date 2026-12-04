@@ -11,15 +11,13 @@ import {
 } from './helpers';
 
 /**
- * The invoice-level VAT rate: the control in Payment Information that every
- * line follows unless it has been given a rate of its own.
+ * VAT on the lines, and the payment as a plain deduction.
  *
- * The thing worth being careful about here is that it is a FALLBACK and not a
- * second charge. VAT is applied once, per line. The invoice rate decides what a
- * line without its own rate is charged at; it never adds anything on top of the
- * lines, and the invoice VAT total is the sum of the line VAT amounts and
- * nothing else. Several of these tests exist only to pin that down, because
- * "invoice-level VAT" is exactly the phrase under which VAT gets charged twice.
+ * The one thing these tests exist to defend: the amount paid is already
+ * VAT-inclusive. It is the money the customer handed over. Nothing multiplies
+ * it by a rate, grosses it up, or apportions VAT against it -- it is subtracted
+ * from the total and that is all. Everything below is a way of pinning that
+ * down from the outside, through the real routes and the real database.
  */
 
 async function signIn() {
@@ -28,22 +26,34 @@ async function signIn() {
   return user;
 }
 
-/** One line, £100, so the arithmetic is readable at a glance. */
-function oneHundred(overrides?: Record<string, unknown>) {
+/** The specification's invoice: 2 x £163.14 at 20% -> £391.54. */
+function specInvoice(overrides?: Record<string, unknown>) {
   return draftPayload({
-    items: [{ partNumber: 'P', description: 'One hundred pounds', quantity: '1', price: '100.00' }],
+    items: [
+      {
+        partNumber: 'TYRE-235',
+        description: '235/65R16C fitted',
+        quantity: '2',
+        price: '163.14',
+        vatRateBasisPoints: '20',
+      },
+    ],
     ...overrides,
   });
 }
 
 interface Figures {
-  items: Array<{ valuePence: number; vatPence: number; grossPence: number; vatRateBasisPoints: number }>;
+  items: Array<{
+    valuePence: number;
+    vatPence: number;
+    grossPence: number;
+    vatRateBasisPoints: number;
+  }>;
   totalValuePence: number;
   totalVatPence: number;
   totalAmountPence: number;
   amountPaidPence: number;
   balanceDuePence: number;
-  vatRateBasisPoints: number;
 }
 
 const calculate = async (payload: unknown) =>
@@ -58,209 +68,207 @@ afterAll(async () => {
   await disconnectFromDatabase();
 });
 
-describe('the invoice-level rate', () => {
-  it('is what a line without its own rate is charged at', async () => {
+describe("the specification's invoice", () => {
+  it('charges £326.28 + £65.26 = £391.54', async () => {
     await signIn();
-    const figures = await calculate(oneHundred({ vatRateBasisPoints: '15' }));
-    expect(figures.items[0]!.vatRateBasisPoints).toBe(1500);
-    expect(figures.items[0]!.valuePence).toBe(10_000);
-    expect(figures.items[0]!.vatPence).toBe(1_500);
-    expect(figures.items[0]!.grossPence).toBe(11_500);
+    const f = await calculate(specInvoice({ amountPaid: '0' }));
+    expect(f.items[0]!.valuePence).toBe(32_628);
+    expect(f.items[0]!.vatPence).toBe(6_526);
+    expect(f.items[0]!.grossPence).toBe(39_154);
+    expect(f.totalValuePence).toBe(32_628);
+    expect(f.totalVatPence).toBe(6_526);
+    expect(f.totalAmountPence).toBe(39_154);
   });
 
-  it('falls back to the Settings default when the invoice does not send one', async () => {
-    await signIn();
-    const figures = await calculate(oneHundred());
-    expect(figures.items[0]!.vatRateBasisPoints).toBe(2000);
-    expect(figures.items[0]!.grossPence).toBe(12_000);
-  });
+  /** The balance table from the specification, run end to end. */
+  const balances: Array<[string, number]> = [
+    ['75.00', 31_654],
+    ['100.00', 29_154],
+    ['391.54', 0],
+    ['0', 39_154],
+  ];
 
-  it('accepts a decimal rate and zero', async () => {
-    await signIn();
-    expect((await calculate(oneHundred({ vatRateBasisPoints: '17.5' }))).items[0]!.vatPence).toBe(
-      1_750,
-    );
-    expect((await calculate(oneHundred({ vatRateBasisPoints: '0' }))).items[0]!.vatPence).toBe(0);
-    expect((await calculate(oneHundred({ vatRateBasisPoints: '0' }))).items[0]!.grossPence).toBe(
-      10_000,
-    );
-  });
+  for (const [paid, due] of balances) {
+    it(`£391.54 less £${Number(paid).toFixed(2)} leaves £${(due / 100).toFixed(2)}`, async () => {
+      await signIn();
+      const f = await calculate(specInvoice({ amountPaid: paid }));
+      expect(f.amountPaidPence).toBe(Math.round(Number(paid) * 100));
+      expect(f.balanceDuePence).toBe(due);
+      // The payment moved the balance and nothing else: no VAT was added to it,
+      // and the charge is identical whatever has been paid.
+      expect(f.totalValuePence).toBe(32_628);
+      expect(f.totalVatPence).toBe(6_526);
+      expect(f.totalAmountPence).toBe(39_154);
+    });
+  }
 
-  it('is refused when it is not a rate', async () => {
+  it('is a plain subtraction, at every penny of payment', async () => {
     await signIn();
-    for (const bad of ['-5', '101', 'twenty']) {
-      const res = await calculateRoute(
-        jsonRequest('/api/invoices/calculate', oneHundred({ vatRateBasisPoints: bad })),
-      );
-      // 422, the application's code for a request that parsed but did not validate.
-      expect(res.status, bad).toBe(422);
+    // Sampled across the range rather than asserted once, because "no VAT on
+    // the payment" has to hold everywhere, not at the four figures above.
+    for (const pence of [1, 999, 7_500, 19_577, 39_153, 39_154, 50_000]) {
+      const f = await calculate(specInvoice({ amountPaid: (pence / 100).toFixed(2) }));
+      expect(f.balanceDuePence, `${pence}p`).toBe(39_154 - pence);
+      expect(f.totalAmountPence, `${pence}p`).toBe(39_154);
+      expect(f.totalVatPence, `${pence}p`).toBe(6_526);
     }
-  });
-
-  it('never charges on top of the lines: the VAT total IS the sum of the lines', async () => {
-    await signIn();
-    const figures = await calculate(
-      draftPayload({
-        vatRateBasisPoints: '20',
-        items: [
-          { partNumber: 'A', description: 'A', quantity: '1', price: '100.00' },
-          { partNumber: 'B', description: 'B', quantity: '2', price: '50.00' },
-          { partNumber: 'C', description: 'C', quantity: '1', price: '33.33' },
-        ],
-      }),
-    );
-    const sumVat = figures.items.reduce((n, i) => n + i.vatPence, 0);
-    const sumValue = figures.items.reduce((n, i) => n + i.valuePence, 0);
-    const sumGross = figures.items.reduce((n, i) => n + i.grossPence, 0);
-
-    expect(figures.totalVatPence).toBe(sumVat);
-    expect(figures.totalValuePence).toBe(sumValue);
-    expect(figures.totalAmountPence).toBe(sumGross);
-    // And the identity that would break if anything were applied twice.
-    expect(figures.totalAmountPence).toBe(figures.totalValuePence + figures.totalVatPence);
-  });
-
-  it('is overridden by a line that carries its own rate', async () => {
-    await signIn();
-    const figures = await calculate(
-      draftPayload({
-        vatRateBasisPoints: '15',
-        items: [
-          { partNumber: 'A', description: 'follows the invoice', quantity: '1', price: '100.00' },
-          {
-            partNumber: 'B',
-            description: 'its own rate',
-            quantity: '1',
-            price: '100.00',
-            vatRateBasisPoints: '20',
-          },
-          {
-            partNumber: 'C',
-            description: 'zero rated on purpose',
-            quantity: '1',
-            price: '100.00',
-            vatRateBasisPoints: '0',
-          },
-        ],
-      }),
-    );
-    expect(figures.items.map((i) => i.vatRateBasisPoints)).toEqual([1500, 2000, 0]);
-    expect(figures.items.map((i) => i.vatPence)).toEqual([1_500, 2_000, 0]);
-    expect(figures.totalVatPence).toBe(3_500);
-    expect(figures.totalAmountPence).toBe(33_500);
-  });
-
-  it('changes the balance due when the amount paid changes, and nothing else', async () => {
-    await signIn();
-    const unpaid = await calculate(oneHundred({ vatRateBasisPoints: '20', amountPaid: '0' }));
-    const part = await calculate(oneHundred({ vatRateBasisPoints: '20', amountPaid: '50.00' }));
-
-    expect(unpaid.balanceDuePence).toBe(12_000);
-    expect(part.balanceDuePence).toBe(7_000);
-    expect(part.amountPaidPence).toBe(5_000);
-    // The figures a payment must not move.
-    expect(part.totalValuePence).toBe(unpaid.totalValuePence);
-    expect(part.totalVatPence).toBe(unpaid.totalVatPence);
-    expect(part.totalAmountPence).toBe(unpaid.totalAmountPence);
   });
 });
 
-describe('a saved draft', () => {
-  it('records the invoice rate, and gives it back unchanged when the default moves', async () => {
+describe('the amount paid', () => {
+  it('is stored exactly as entered, and the balance with it', async () => {
     await signIn();
-
     const created = await createInvoice(
-      jsonRequest('/api/invoices', oneHundred({ vatRateBasisPoints: '15' })),
+      jsonRequest('/api/invoices', specInvoice({ amountPaid: '75.00' })),
     );
     const { id } = await readJson<{ id: string }>(created);
 
     const saved = await Invoice.findById(id).lean();
-    expect(saved!.calculationVatRateBasisPoints).toBe(1500);
-    expect(saved!.items[0]!.vatRateBasisPoints).toBe(1500);
-    expect(saved!.items[0]!.vatPence).toBe(1_500);
-    expect(saved!.totalVatPence).toBe(1_500);
-    expect(saved!.totalAmountPence).toBe(11_500);
-
-    // The business changes its default afterwards. The draft must not move.
-    await confirmCalculationRule('gross-is-value-plus-line-vat', 500);
-    const reread = await Invoice.findById(id).lean();
-    expect(reread!.calculationVatRateBasisPoints).toBe(1500);
-    expect(reread!.items[0]!.vatRateBasisPoints).toBe(1500);
-    expect(reread!.totalAmountPence).toBe(11_500);
+    expect(saved!.amountPaidPence).toBe(7_500);
+    expect(saved!.totalAmountPence).toBe(39_154);
+    expect(saved!.balanceDuePence).toBe(31_654);
+    expect(saved!.totalAmountPence - saved!.amountPaidPence).toBe(saved!.balanceDuePence);
   });
 
-  it('keeps a per-line override through a save and an edit', async () => {
+  it('is not grossed up by the VAT rate on the lines', async () => {
     await signIn();
+    // £75.00 at 20% would be £90.00, and 75/1.2 would be £62.50. Neither may
+    // appear anywhere: the figure stored is the figure entered.
+    const f = await calculate(specInvoice({ amountPaid: '75.00' }));
+    expect(f.amountPaidPence).toBe(7_500);
+    expect(f.amountPaidPence).not.toBe(9_000);
+    expect(f.amountPaidPence).not.toBe(6_250);
+  });
 
+  it('is kept by a draft across a save and a reopen', async () => {
+    await signIn();
+    const created = await createInvoice(
+      jsonRequest('/api/invoices', specInvoice({ amountPaid: '75.00' })),
+    );
+    const { id } = await readJson<{ id: string }>(created);
+
+    // Edited without touching the payment.
+    const res = await updateInvoice(
+      jsonRequest(`/api/invoices/${id}`, specInvoice({ amountPaid: '75.00' }), 'PUT'),
+      ctx({ id }),
+    );
+    expect(res.status).toBe(200);
+
+    const saved = await Invoice.findById(id).lean();
+    expect(saved!.amountPaidPence).toBe(7_500);
+    expect(saved!.balanceDuePence).toBe(31_654);
+  });
+
+  it('carries no VAT field of its own on the stored record', async () => {
+    await signIn();
+    const created = await createInvoice(
+      jsonRequest('/api/invoices', specInvoice({ amountPaid: '75.00' })),
+    );
+    const { id } = await readJson<{ id: string }>(created);
+    const raw = (await Invoice.findById(id).lean()) as unknown as Record<string, unknown>;
+    expect(raw.vatInAmountPaidPence).toBeUndefined();
+    expect(raw.vatInBalanceDuePence).toBeUndefined();
+  });
+});
+
+describe('the rate on each line', () => {
+  it('is the line’s own where it has one, and the configured default otherwise', async () => {
+    await signIn();
+    const f = await calculate(
+      draftPayload({
+        amountPaid: '0',
+        items: [
+          { partNumber: 'A', description: 'no rate sent', quantity: '1', price: '100.00' },
+          {
+            partNumber: 'B',
+            description: 'its own',
+            quantity: '1',
+            price: '100.00',
+            vatRateBasisPoints: '5',
+          },
+          {
+            partNumber: 'C',
+            description: 'zero rated',
+            quantity: '1',
+            price: '100.00',
+            vatRateBasisPoints: '0',
+          },
+          {
+            partNumber: 'D',
+            description: 'decimal',
+            quantity: '1',
+            price: '100.00',
+            vatRateBasisPoints: '17.5',
+          },
+        ],
+      }),
+    );
+    expect(f.items.map((i) => i.vatRateBasisPoints)).toEqual([2000, 500, 0, 1750]);
+    expect(f.items.map((i) => i.vatPence)).toEqual([2_000, 500, 0, 1_750]);
+    expect(f.totalVatPence).toBe(4_250);
+    expect(f.totalValuePence).toBe(40_000);
+    expect(f.totalAmountPence).toBe(44_250);
+  });
+
+  it('keeps its own rate through a save and an edit', async () => {
+    await signIn();
     const payload = draftPayload({
-      vatRateBasisPoints: '20',
+      amountPaid: '0',
       items: [
-        { partNumber: 'A', description: 'inherits', quantity: '1', price: '100.00' },
-        {
-          partNumber: 'B',
-          description: 'overridden',
-          quantity: '1',
-          price: '100.00',
-          vatRateBasisPoints: '5',
-        },
+        { partNumber: 'A', description: 'standard', quantity: '1', price: '100.00', vatRateBasisPoints: '20' },
+        { partNumber: 'B', description: 'reduced', quantity: '1', price: '100.00', vatRateBasisPoints: '5' },
       ],
     });
     const created = await createInvoice(jsonRequest('/api/invoices', payload));
     const { id } = await readJson<{ id: string }>(created);
 
-    // The invoice rate moves to 15; the editor sends the inherited line at the
-    // new rate and the overridden line at its own, which is what the user sees.
-    const edited = {
-      ...payload,
-      vatRateBasisPoints: '15',
-      items: [
-        {
-          partNumber: 'A',
-          description: 'inherits',
-          quantity: '1',
-          price: '100.00',
-          vatRateBasisPoints: '15',
-        },
-        {
-          partNumber: 'B',
-          description: 'overridden',
-          quantity: '1',
-          price: '100.00',
-          vatRateBasisPoints: '5',
-        },
-      ],
-    };
-    const res = await updateInvoice(jsonRequest(`/api/invoices/${id}`, edited, 'PUT'), ctx({ id }));
-    expect(res.status).toBe(200);
+    // The Settings default moves. The saved lines must not.
+    await confirmCalculationRule('gross-is-value-plus-line-vat', 1500);
+    const reread = await Invoice.findById(id).lean();
+    expect(reread!.items.map((i) => i.vatRateBasisPoints)).toEqual([2000, 500]);
+    expect(reread!.totalVatPence).toBe(2_500);
+    expect(reread!.totalAmountPence).toBe(22_500);
+  });
 
-    const saved = await Invoice.findById(id).lean();
-    expect(saved!.calculationVatRateBasisPoints).toBe(1500);
-    expect(saved!.items.map((i) => i.vatRateBasisPoints)).toEqual([1500, 500]);
-    expect(saved!.items.map((i) => i.vatPence)).toEqual([1_500, 500]);
-    expect(saved!.totalVatPence).toBe(2_000);
-    expect(saved!.totalAmountPence).toBe(22_000);
+  it('sums the lines to the invoice totals, with no invoice-level charge on top', async () => {
+    await signIn();
+    const f = await calculate(
+      draftPayload({
+        amountPaid: '40.00',
+        items: [
+          { partNumber: 'A', description: 'a', quantity: '2', price: '163.14', vatRateBasisPoints: '20' },
+          { partNumber: 'B', description: 'b', quantity: '1', price: '75.00', vatRateBasisPoints: '20' },
+          { partNumber: 'C', description: 'c', quantity: '1', price: '50.00', vatRateBasisPoints: '0' },
+        ],
+      }),
+    );
+    const sumValue = f.items.reduce((n, i) => n + i.valuePence, 0);
+    const sumVat = f.items.reduce((n, i) => n + i.vatPence, 0);
+    const sumGross = f.items.reduce((n, i) => n + i.grossPence, 0);
+    expect(f.totalValuePence).toBe(sumValue);
+    expect(f.totalVatPence).toBe(sumVat);
+    expect(f.totalAmountPence).toBe(sumGross);
+    expect(f.totalAmountPence).toBe(f.totalValuePence + f.totalVatPence);
+    expect(f.balanceDuePence).toBe(f.totalAmountPence - 4_000);
   });
 });
 
 describe('invoices already issued', () => {
-  it('are not re-rated when the invoice rate of a later draft differs', async () => {
+  it('keep their own figures when the configured default changes', async () => {
     await signIn();
-
-    const first = await createInvoice(
-      jsonRequest('/api/invoices', oneHundred({ vatRateBasisPoints: '20' })),
+    const created = await createInvoice(
+      jsonRequest('/api/invoices', specInvoice({ amountPaid: '75.00' })),
     );
-    const { id: firstId } = await readJson<{ id: string }>(first);
+    const { id } = await readJson<{ id: string }>(created);
+    const before = await Invoice.findById(id).lean();
 
-    const second = await createInvoice(
-      jsonRequest('/api/invoices', oneHundred({ vatRateBasisPoints: '5' })),
-    );
-    const { id: secondId } = await readJson<{ id: string }>(second);
+    await confirmCalculationRule('gross-is-value-plus-line-vat', 500);
 
-    const a = await Invoice.findById(firstId).lean();
-    const b = await Invoice.findById(secondId).lean();
-    expect(a!.calculationVatRateBasisPoints).toBe(2000);
-    expect(a!.totalAmountPence).toBe(12_000);
-    expect(b!.calculationVatRateBasisPoints).toBe(500);
-    expect(b!.totalAmountPence).toBe(10_500);
+    const after = await Invoice.findById(id).lean();
+    expect(after!.totalValuePence).toBe(before!.totalValuePence);
+    expect(after!.totalVatPence).toBe(before!.totalVatPence);
+    expect(after!.totalAmountPence).toBe(before!.totalAmountPence);
+    expect(after!.amountPaidPence).toBe(before!.amountPaidPence);
+    expect(after!.balanceDuePence).toBe(before!.balanceDuePence);
   });
 });

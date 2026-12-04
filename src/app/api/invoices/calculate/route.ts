@@ -30,10 +30,6 @@ export const POST = route(async (request) => {
     totalVatPence: result.totalVatPence,
     amountPaidPence: result.amountPaidPence,
     balanceDuePence: result.balanceDuePence,
-    // The reporting split of the VAT already charged. Sent so the Totals box
-    // shows figures the server worked out, like every other figure on it.
-    vatInAmountPaidPence: result.vatInAmountPaidPence,
-    vatInBalanceDuePence: result.vatInBalanceDuePence,
     paymentStatus: paymentStatus(result),
     rule: CALCULATION_RULES[config.ruleId],
     ruleConfirmed: config.ruleConfirmed,

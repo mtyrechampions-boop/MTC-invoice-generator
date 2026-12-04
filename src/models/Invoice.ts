@@ -85,18 +85,6 @@ const invoiceSchema = new Schema(
     totalVatPence: { type: Number, default: 0 },
     amountPaidPence: { type: Number, required: true, default: 0, min: 0 },
     balanceDuePence: { type: Number, required: true, default: 0 },
-    /**
-     * The VAT already charged, split between what the payment covers and what
-     * is still outstanding. Reporting figures: they divide totalVatPence and
-     * never add to it.
-     *
-     * Stored rather than derived at read time so a finalised invoice keeps the
-     * split as it stood when it was issued, alongside the other totals it
-     * snapshots. Not required, and defaulted, so an invoice written before
-     * these existed still loads.
-     */
-    vatInAmountPaidPence: { type: Number, default: 0 },
-    vatInBalanceDuePence: { type: Number, default: 0 },
 
     /** Which rule produced the figures above, and with which engine build. */
     calculationRuleId: { type: String, required: true, default: 'gross-equals-value' },

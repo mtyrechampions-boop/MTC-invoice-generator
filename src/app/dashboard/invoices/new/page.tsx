@@ -33,9 +33,6 @@ export default async function NewInvoicePage() {
         status: 'draft',
         vatRatesPercent: vat.vatRatesPercent,
         defaultVatRatePercent: vat.defaultVatRatePercent,
-        // A new invoice starts at the configured default; it can be changed on
-        // the invoice without changing the setting.
-        invoiceVatRatePercent: vat.defaultVatRatePercent,
         invoiceDate: toDateInputValue(todayUtc()),
         vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
         customer: { name: '', address: '' },

@@ -29,17 +29,6 @@ export interface EditorItem {
    * Empty means "use the invoice default".
    */
   vatRatePercent: string;
-  /**
-   * Whether this line's rate was set deliberately on the line, rather than
-   * inherited from the invoice-level rate.
-   *
-   * Changing the invoice rate re-rates the lines that inherited it and leaves
-   * the ones that did not, so the editor has to know which is which. It is a
-   * flag rather than a comparison because a line can be overridden TO the same
-   * number the invoice happens to use, and that is still a deliberate choice
-   * that must survive the next change to the invoice rate.
-   */
-  vatRateOverridden: boolean;
 }
 
 export interface EditorInitial {
@@ -63,14 +52,6 @@ export interface EditorInitial {
    */
   vatRatesPercent: string[];
   defaultVatRatePercent: string;
-  /**
-   * This invoice's own VAT rate, as a percentage string.
-   *
-   * For a new invoice it is the configured default. For a saved draft it is the
-   * rate that draft was saved with, so re-opening it cannot silently re-rate
-   * the invoice because the Settings default has moved since.
-   */
-  invoiceVatRatePercent: string;
 }
 
 interface Totals {
@@ -89,8 +70,6 @@ interface Totals {
   totalTaxPence: number;
   totalVatPence: number;
   vatRateBasisPoints: number;
-  vatInAmountPaidPence: number;
-  vatInBalanceDuePence: number;
 }
 
 let keyCounter = 0;
@@ -104,12 +83,9 @@ export function emptyItem(defaultVatRatePercent?: string): EditorItem {
     quantity: '',
     price: '',
     grossOverride: '',
-    // Pre-filled with the invoice's rate, so the common case needs no thought
-    // and the uncommon one is a visible override rather than a blank.
+    // Pre-filled with the configured default, so the common case needs no
+    // thought and the uncommon one is a visible change rather than a blank.
     vatRatePercent: defaultVatRatePercent ?? '',
-    // Inherited, not chosen: a new row follows the invoice rate until someone
-    // types in its VAT box.
-    vatRateOverridden: false,
   };
 }
 
@@ -164,8 +140,13 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const [items, setItems] = React.useState<EditorItem[]>(
     initial.items.length ? initial.items : [emptyItem()],
   );
+  /**
+   * The payment received, as typed. VAT-inclusive already: it is the money the
+   * customer handed over, so nothing here applies a rate to it or derives one
+   * from it. It is sent to the server and subtracted from the total, and that
+   * is the whole of its part in the arithmetic.
+   */
   const [amountPaid, setAmountPaid] = React.useState(initial.amountPaid);
-  const [invoiceVatRate, setInvoiceVatRate] = React.useState(initial.invoiceVatRatePercent);
 
   const [totals, setTotals] = React.useState<Totals | null>(null);
   const [calcError, setCalcError] = React.useState<string | null>(null);
@@ -180,9 +161,6 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const [dirty, setDirty] = React.useState(false);
 
   const grossIsManual = initial.rule.grossIsManual;
-
-  /** Lines carrying a rate of their own, which the invoice rate will not move. */
-  const overriddenCount = items.filter((i) => i.vatRateOverridden).length;
 
   /**
    * Whether this invoice charges VAT, from the rule in force for it. The editor
@@ -207,13 +185,11 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         // request an honest description of what the invoice is.
         ...(showsVat ? { vatRateBasisPoints: i.vatRatePercent } : {}),
       })),
+      // Sent as typed, with no rate beside it. The server subtracts it from
+      // the total; it is never an input to a VAT calculation.
       amountPaid,
-      // The invoice-level rate, which the server uses for any line that sends
-      // none. Sent so the figures are calculated from the rate on screen and
-      // not from the Settings default, which may differ.
-      ...(showsVat ? { vatRateBasisPoints: invoiceVatRate } : {}),
     }),
-    [invoiceDate, vehicle, customer, items, amountPaid, grossIsManual, showsVat, invoiceVatRate],
+    [invoiceDate, vehicle, customer, items, amountPaid, grossIsManual, showsVat],
   );
 
   // --- Live figures -------------------------------------------------------
@@ -266,28 +242,14 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     touch();
   };
   const addItem = () => {
-    setItems((rows) => [...rows, emptyItem(invoiceVatRate)]);
-    touch();
-  };
-
-  /**
-   * Set the invoice-level rate, and carry it to the lines that follow it.
-   *
-   * A line that has been given its own rate keeps it: that is the whole point
-   * of being able to set one. Everything else moves, which is what makes this
-   * control worth having -- otherwise changing a ten-line invoice from 20% to
-   * 15% means editing ten boxes and missing one.
-   */
-  const changeInvoiceVatRate = (next: string) => {
-    setInvoiceVatRate(next);
-    setItems((rows) =>
-      rows.map((r) => (r.vatRateOverridden ? r : { ...r, vatRatePercent: next })),
-    );
+    setItems((rows) => [...rows, emptyItem(initial.defaultVatRatePercent)]);
     touch();
   };
   const removeItem = (key: string) => {
     setItems((rows) =>
-      rows.length === 1 ? [emptyItem(invoiceVatRate)] : rows.filter((r) => r.key !== key),
+      rows.length === 1
+        ? [emptyItem(initial.defaultVatRatePercent)]
+        : rows.filter((r) => r.key !== key),
     );
     touch();
   };
@@ -469,14 +431,6 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       }
     }
 
-    if (showsVat) {
-      const raw = invoiceVatRate.trim();
-      const n = Number(raw);
-      if (raw === '' || Number.isNaN(n) || n < 0 || n > 100) {
-        reasons.push('The invoice VAT rate must be between 0 and 100.');
-      }
-    }
-
     if (amountPaid.trim() !== '' && (Number.isNaN(Number(amountPaid)) || Number(amountPaid) < 0)) {
       reasons.push('Amount paid must be zero or more.');
     }
@@ -491,7 +445,6 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     items,
     amountPaid,
     showsVat,
-    invoiceVatRate,
   ]);
 
   // Overpayment does not block the button: it is allowed, with an explicit tick
@@ -836,12 +789,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                             <Input
                               id={`m-vat-${item.key}`}
                               value={item.vatRatePercent}
-                              onChange={(e) =>
-                                updateItem(item.key, {
-                                  vatRatePercent: e.target.value,
-                                  vatRateOverridden: true,
-                                })
-                              }
+                              onChange={(e) => updateItem(item.key, { vatRatePercent: e.target.value })}
                               inputMode="decimal"
                               list="mtc-vat-rates"
                               className="text-right tnum"
@@ -969,12 +917,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                                 */}
                               <Input
                                 value={item.vatRatePercent}
-                                onChange={(e) =>
-                                  updateItem(item.key, {
-                                    vatRatePercent: e.target.value,
-                                    vatRateOverridden: true,
-                                  })
-                                }
+                                onChange={(e) => updateItem(item.key, { vatRatePercent: e.target.value })}
                                 inputMode="decimal"
                                 list="mtc-vat-rates"
                                 className="text-right tnum"
@@ -1050,30 +993,16 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                 <CardTitle>Payment information</CardTitle>
                 <CardDescription>Section F</CardDescription>
               </CardHeader>
+              {/*
+                Amount paid, and nothing beside it.
+
+                There is deliberately no VAT control in this section. The figure
+                entered here is the money the customer paid, which already
+                includes whatever VAT the invoice charged; a rate next to it
+                would invite charging that VAT a second time. VAT is set per
+                line, in the items table, where it is printed.
+              */}
               <CardContent className="grid gap-3 sm:grid-cols-2">
-                {showsVat ? (
-                  <div>
-                    <Label htmlFor="invoiceVatRate">VAT rate (%)</Label>
-                    <Input
-                      id="invoiceVatRate"
-                      value={invoiceVatRate}
-                      onChange={(e) => changeInvoiceVatRate(e.target.value.replace('%', ''))}
-                      inputMode="decimal"
-                      list="mtc-vat-rates"
-                      className="text-right tnum"
-                      placeholder="20"
-                      aria-invalid={Boolean(fields.vatRateBasisPoints)}
-                    />
-                    <FieldError>{fields.vatRateBasisPoints}</FieldError>
-                    <p className="hint">
-                      {overriddenCount === 0
-                        ? 'Applies to every line. A line given its own rate keeps it.'
-                        : overriddenCount === 1
-                          ? 'Applies to every line except the 1 with its own rate.'
-                          : `Applies to every line except the ${overriddenCount} with their own rates.`}
-                    </p>
-                  </div>
-                ) : null}
                 <div>
                   <Label htmlFor="amountPaid">Amount paid (£)</Label>
                   <Input
@@ -1112,11 +1041,10 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                   Two groups, divided: what the invoice charges, then what has
                   been paid against it.
 
-                  The divider is doing real work. Above it the figures are the
-                  charge; below it they are a payment and the VAT already
-                  charged above, split between paid and unpaid. Running the
-                  seven into one list invites reading "VAT included in amount
-                  paid" as a further charge, which is the one thing it is not.
+                  The divider is doing real work. Above it the figures are
+                  what the invoice charges; below it, what has been paid against
+                  it and what is left. The payment is VAT-inclusive and carries
+                  no VAT line of its own, because no VAT is charged on it.
 
                   Every figure comes from the server response. None is added up
                   here, and the browser never decides what anything costs.
@@ -1144,30 +1072,9 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                     hint={showsVat ? 'including VAT' : undefined}
                     value={totals?.amountPaidPence}
                   />
-                  {showsVat ? (
-                    <Figure
-                      label="VAT included in amount paid"
-                      value={totals?.vatInAmountPaidPence}
-                      muted
-                    />
-                  ) : null}
                   <Figure label="Balance due" value={totals?.balanceDuePence} strong />
-                  {showsVat ? (
-                    <Figure
-                      label="VAT remaining in balance"
-                      value={totals?.vatInBalanceDuePence}
-                      muted
-                    />
-                  ) : null}
                 </dl>
 
-                {showsVat ? (
-                  <p className="pt-3 text-xs text-muted-foreground">
-                    The two VAT lines below the divider split the{' '}
-                    {formatGBP(totals?.totalVatPence ?? 0)} already charged above. They are for
-                    reporting and add nothing to the invoice.
-                  </p>
-                ) : null}
                 {totals && !showsVat && totals.totalTaxPence !== 0 ? (
                   <p className="pt-3 text-xs text-muted-foreground">
                     Includes {formatGBP(totals.totalTaxPence)} VAT on a net value of{' '}

@@ -22,7 +22,6 @@ import {
   calculateInvoice,
   CALCULATION_RULES,
   DEFAULT_VAT_RATES_BASIS_POINTS,
-  assertValidVatRate,
   type CalculationConfig,
   type CalculationRuleId,
   type RawInvoiceItem,
@@ -206,26 +205,15 @@ function toRawItems(input: InvoiceDraftInput): RawInvoiceItem[] {
 
 /** Apply the configured calculation rule to form input. */
 export async function computeInvoiceFigures(input: InvoiceDraftInput) {
-  const settings = await getCalculationConfig();
   /**
-   * The invoice's own VAT rate takes precedence over the configured default.
+   * The VAT rate comes from two places and no others: the rate on the line,
+   * and the configured default for a line that carries none.
    *
-   * This is a FALLBACK rate, not a second charge: the engine applies VAT once
-   * per line, at the line's own rate where it has one and at this rate where it
-   * does not. There is no invoice-level VAT added on top of the lines -- the
-   * invoice VAT total is the sum of the line VAT amounts and nothing else, so
-   * no amount can be taxed twice.
-   *
-   * It is validated the same way a line rate is, because it reaches the same
-   * arithmetic and a bad rate here would be just as wrong.
+   * There is deliberately no invoice-level rate in between. A third place to
+   * set the same number is a third place for it to disagree with the other two,
+   * and the line is where the rate belongs -- it is what the invoice prints.
    */
-  const config =
-    input.vatRateBasisPoints === undefined
-      ? settings
-      : { ...settings, vatRateBasisPoints: input.vatRateBasisPoints };
-  if (input.vatRateBasisPoints !== undefined) {
-    assertValidVatRate(input.vatRateBasisPoints, 'Invoice VAT rate');
-  }
+  const config = await getCalculationConfig();
   return { config, result: calculateInvoice(toRawItems(input), input.amountPaid, config) };
 }
 
@@ -306,8 +294,6 @@ export async function createDraft(user: SessionUser, input: InvoiceDraftInput) {
     totalVatPence: result.totalVatPence,
     amountPaidPence: result.amountPaidPence,
     balanceDuePence: result.balanceDuePence,
-    vatInAmountPaidPence: result.vatInAmountPaidPence,
-    vatInBalanceDuePence: result.vatInBalanceDuePence,
     calculationRuleId: config.ruleId,
     calculationVatRateBasisPoints: config.vatRateBasisPoints,
     calculationVersion: result.engineVersion,
@@ -347,8 +333,6 @@ export async function updateDraft(
     totalVatPence: result.totalVatPence,
     amountPaidPence: result.amountPaidPence,
     balanceDuePence: result.balanceDuePence,
-    vatInAmountPaidPence: result.vatInAmountPaidPence,
-    vatInBalanceDuePence: result.vatInBalanceDuePence,
     calculationRuleId: config.ruleId,
     calculationVatRateBasisPoints: config.vatRateBasisPoints,
     calculationVersion: result.engineVersion,
@@ -631,8 +615,6 @@ export async function finaliseInvoice(
       totalVatPence: result.totalVatPence,
       amountPaidPence: result.amountPaidPence,
       balanceDuePence: result.balanceDuePence,
-      vatInAmountPaidPence: result.vatInAmountPaidPence,
-      vatInBalanceDuePence: result.vatInBalanceDuePence,
       calculationRuleId: config.ruleId,
       calculationVatRateBasisPoints: config.vatRateBasisPoints,
       calculationVersion: result.engineVersion,
@@ -784,8 +766,6 @@ export async function duplicateInvoice(user: SessionUser, invoiceId: string) {
     // silently assert money was received against the new invoice.
     amountPaidPence: 0,
     balanceDuePence: source.totalAmountPence,
-    vatInAmountPaidPence: 0,
-    vatInBalanceDuePence: source.totalVatPence ?? source.totalTaxPence,
     calculationRuleId: source.calculationRuleId,
     calculationVatRateBasisPoints: source.calculationVatRateBasisPoints,
     calculationVersion: source.calculationVersion,

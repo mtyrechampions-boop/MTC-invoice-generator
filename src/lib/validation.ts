@@ -170,18 +170,13 @@ export const invoiceDraftSchema = z.object({
     address: optionalText(600),
   }),
   items: z.array(invoiceItemSchema).max(200, 'An invoice may have at most 200 lines.').default([]),
-  amountPaid: moneyString,
   /**
-   * The invoice-level VAT rate: what a line falls back to when it carries no
-   * rate of its own.
+   * The payment received, VAT-inclusive, exactly as entered.
    *
-   * Optional. Absent means "use the rate configured in Settings", which is what
-   * every request sent before this field existed means, so an older client and
-   * a saved draft both keep working. Present, it applies to THIS invoice only
-   * and is recorded on it, so changing the Settings default later cannot
-   * re-rate an invoice that has already been saved.
+   * There is no VAT field beside it and no rate applied to it: it is a
+   * deduction from the total, not a line of the invoice.
    */
-  vatRateBasisPoints: vatRateBasisPoints.optional(),
+  amountPaid: moneyString,
 });
 
 export type InvoiceDraftInput = z.infer<typeof invoiceDraftSchema>;

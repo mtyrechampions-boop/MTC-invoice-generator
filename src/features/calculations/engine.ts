@@ -240,20 +240,16 @@ export interface CalculatedTotals {
   totalTaxPence: Pence;
   /** Sum of the rounded per-line VAT amounts. */
   totalVatPence: Pence;
+  /**
+   * The payment received, exactly as it was entered.
+   *
+   * VAT-inclusive already: it is what the customer handed over, not a net
+   * figure to be grossed up. Nothing in this engine multiplies it by a rate,
+   * apportions it, or derives a VAT figure from it. It appears in one place
+   * only, the subtraction below.
+   */
   amountPaidPence: Pence;
   balanceDuePence: Pence;
-  /**
-   * How much of the VAT already charged is covered by the payment received,
-   * and how much is still outstanding.
-   *
-   * REPORTING ONLY. Neither figure charges anything. The VAT on this invoice is
-   * the sum of the line VAT amounts and nothing else; these two split that one
-   * number between what has been paid and what has not, which is what a VAT
-   * return needs from a part-paid invoice. They always sum to totalVatPence
-   * exactly -- see allocateVatToPayment.
-   */
-  vatInAmountPaidPence: Pence;
-  vatInBalanceDuePence: Pence;
 }
 
 export interface CalculationResult extends CalculatedTotals {
@@ -346,77 +342,6 @@ export function calculateItem(
 }
 
 /**
- * Split the VAT already charged between the payment received and the balance.
- *
- * WHAT THIS IS NOT: a charge. Nothing here multiplies anything by a VAT rate.
- * Every penny it moves around has already been charged on a line, at that
- * line's own rate, by calculateItem. Apportioning a part payment is a reporting
- * question, not an arithmetic one, and getting that distinction wrong is how an
- * "invoice-level VAT" feature ends up taxing the customer's payment.
- *
- * HOW IT APPORTIONS: per line, against each line's VAT-inclusive Gross, so a
- * line's own rate decides its share. A payment of P against a total of G covers
- * the fraction P/G of each line, and therefore P/G of that line's VAT. (With
- * allocation proportional to Gross the per-line rates cancel and the result
- * equals P x totalVat / G -- the lines are still walked, because the rounding
- * below has to be settled line by line for the parts to add up.)
- *
- * HOW IT ROUNDS: largest remainder. The exact per-line shares are rounded down,
- * then the pennies left over are handed out to the lines with the largest
- * fractional parts. That makes the allocated pennies sum to the rounded total
- * exactly, and the balance is then whatever is left of the VAT -- so the two
- * figures always reconcile to totalVatPence with no rounding drift.
- *
- * Overpayment cannot allocate more VAT than was charged, and a zero or negative
- * total allocates nothing.
- */
-export function allocateVatToPayment(
-  items: ReadonlyArray<Pick<CalculatedInvoiceItem, 'grossPence' | 'vatPence'>>,
-  amountPaidPence: Pence,
-): { vatInAmountPaidPence: Pence; vatInBalanceDuePence: Pence } {
-  const totalVatPence = items.reduce((sum, i) => sum + i.vatPence, 0);
-  const totalGrossPence = items.reduce((sum, i) => sum + i.grossPence, 0);
-
-  if (amountPaidPence <= 0 || totalGrossPence <= 0) {
-    return { vatInAmountPaidPence: 0, vatInBalanceDuePence: totalVatPence };
-  }
-  // Paid in full, or more: all of the VAT is covered, and no further.
-  if (amountPaidPence >= totalGrossPence) {
-    return { vatInAmountPaidPence: totalVatPence, vatInBalanceDuePence: 0 };
-  }
-
-  const fraction = new Decimal(amountPaidPence).dividedBy(totalGrossPence);
-  const exact = items.map((i) => new Decimal(i.vatPence).times(fraction));
-  const floors = exact.map((d) => d.floor().toNumber());
-
-  // The target: the whole invoice's VAT at the same fraction, rounded once.
-  const target = new Decimal(totalVatPence).times(fraction).toDecimalPlaces(0).toNumber();
-  let shortfall = target - floors.reduce((sum, n) => sum + n, 0);
-
-  // Largest remainder: the pennies go to the lines that lost the most by being
-  // rounded down, which is the standard way to apportion without drift.
-  const order = exact
-    .map((d, index) => ({ index, remainder: d.minus(d.floor()).toNumber() }))
-    .sort((a, b) => b.remainder - a.remainder);
-  for (const { index } of order) {
-    if (shortfall <= 0) break;
-    floors[index] += 1;
-    shortfall -= 1;
-  }
-
-  const vatInAmountPaidPence = Math.min(
-    floors.reduce((sum, n) => sum + n, 0),
-    totalVatPence,
-  );
-  return {
-    vatInAmountPaidPence,
-    // By subtraction, never by a second rounding, so the two always sum to the
-    // VAT that was actually charged.
-    vatInBalanceDuePence: totalVatPence - vatInAmountPaidPence,
-  };
-}
-
-/**
  * Calculate a whole invoice.
  *
  * Totals are summed from the already-rounded line figures so that the printed
@@ -444,12 +369,12 @@ export function calculateInvoice(
   /**
    * The payment is a deduction, never an item.
    *
-   * It is subtracted from the total AFTER the VAT has been charged on the
-   * lines, and it is not passed to calculateItem, has no rate, and appears in
-   * no VAT multiplication anywhere in this function. The only thing derived
-   * from it is the reporting split below, which divides VAT already charged.
+   * It is subtracted from the total AFTER VAT has been charged on the lines.
+   * It is not passed to calculateItem, carries no rate, and appears in no VAT
+   * multiplication anywhere in this engine: the amount the customer paid is
+   * already VAT-inclusive, so charging or apportioning VAT against it would be
+   * charging the same tax twice.
    */
-  const allocation = allocateVatToPayment(items, amountPaidPence);
 
   return {
     items,
@@ -459,7 +384,6 @@ export function calculateInvoice(
     totalVatPence,
     amountPaidPence,
     balanceDuePence: totalAmountPence - amountPaidPence,
-    ...allocation,
     ruleId: config.ruleId,
     vatRateBasisPoints: config.vatRateBasisPoints,
     engineVersion: CALCULATION_ENGINE_VERSION,

@@ -54,20 +54,6 @@ export default async function EditInvoicePage({
     getVatOptions(),
   ]);
 
-  /**
-   * The invoice's own VAT rate, as it was saved.
-   *
-   * `calculationVatRateBasisPoints` is written on every save, so a draft saved
-   * at 15% re-opens at 15% however the Settings default has moved since. A
-   * draft saved before the field carried a meaning has 0 recorded, which would
-   * read as "zero-rated"; that draft had no invoice rate at all, so it falls
-   * back to the default rather than silently zero-rating every line.
-   */
-  const invoiceVatRatePercent =
-    invoice.calculationVatRateBasisPoints && invoice.calculationVatRateBasisPoints > 0
-      ? String(invoice.calculationVatRateBasisPoints / 100)
-      : vat.defaultVatRatePercent;
-
   const items: EditorItem[] = (invoice.items ?? []).map((item, index) => ({
     key: `saved-${index}`,
     partNumber: item.partNumber ?? '',
@@ -88,21 +74,7 @@ export default async function EditInvoicePage({
     vatRatePercent:
       item.vatRateBasisPoints && item.vatRateBasisPoints > 0
         ? String(item.vatRateBasisPoints / 100)
-        : invoiceVatRatePercent,
-    /**
-     * Whether this line was given a rate of its own, inferred from the saved
-     * figures: the flag itself is not stored, and does not need to be.
-     *
-     * A line saved at a rate different from the invoice's can only have got
-     * there by being set deliberately, so it is an override. A line saved at
-     * the same rate is indistinguishable from one that inherited it -- and
-     * treating it as inherited is the right way round, because the next change
-     * to the invoice rate then carries it along, which is what someone who
-     * never touched that box would expect.
-     */
-    vatRateOverridden:
-      Boolean(item.vatRateBasisPoints) &&
-      item.vatRateBasisPoints !== Math.round(Number(invoiceVatRatePercent) * 100),
+        : vat.defaultVatRatePercent,
   }));
 
   return (
@@ -114,7 +86,6 @@ export default async function EditInvoicePage({
         status: 'draft',
         vatRatesPercent: vat.vatRatesPercent,
         defaultVatRatePercent: vat.defaultVatRatePercent,
-        invoiceVatRatePercent,
         invoiceDate: toDateInputValue(invoice.invoiceDate),
         vehicle: {
           registrationNumber: invoice.vehicleDetails?.registrationNumber ?? '',
