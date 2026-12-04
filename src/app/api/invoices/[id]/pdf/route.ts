@@ -12,7 +12,11 @@ import { pdfFilename } from '@/lib/utils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 120;
+// PDF rendering launches Chromium, so a cold start needs real headroom.
+// 60s is the ceiling on Vercel's Hobby plan -- a larger number is silently
+// clamped, which makes the declaration misleading rather than generous. On a
+// paid plan this can go up to 300.
+export const maxDuration = 60;
 
 type Ctx = { params: Promise<{ id: string }> };
 

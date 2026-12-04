@@ -19,14 +19,64 @@ declare global {
   var __mtcBrowser: Browser | undefined;
 }
 
+/**
+ * Where Chromium comes from, which differs by environment.
+ *
+ * Locally there is a real browser on disk: either the one Playwright installed
+ * or whatever PLAYWRIGHT_CHROMIUM_PATH points at. On Vercel there is no browser
+ * at all -- playwright-core deliberately ships no binary -- so @sparticuz/chromium
+ * supplies one built for the Amazon Linux runtime. It is bundled with the
+ * function rather than fetched at run time: an invoice must not fail to render
+ * because a download host is slow or unreachable.
+ *
+ * playwright-core stays the automation library in both cases. Only the
+ * executable and its launch flags change; nothing about how the page is
+ * rendered, measured or printed differs, so the PDF is the same document
+ * either way.
+ */
+async function resolveLaunchOptions(): Promise<{ executablePath?: string; args: string[] }> {
+  const BASE_ARGS = ['--no-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none'];
+
+  // An explicit path always wins: this is the local Windows development path,
+  // and the escape hatch for any host with its own Chromium.
+  const explicit = process.env.PLAYWRIGHT_CHROMIUM_PATH?.trim();
+  if (explicit) return { executablePath: explicit, args: BASE_ARGS };
+
+  // Vercel (and any other AWS Lambda-shaped runtime).
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    const { default: serverlessChromium } = await import('@sparticuz/chromium');
+    // The invoice embeds its own fonts as data URIs, so the pack's font set is
+    // not needed and graphics acceleration is irrelevant to a print render.
+    serverlessChromium.setGraphicsMode = false;
+    const executablePath = await serverlessChromium.executablePath();
+    return {
+      executablePath,
+      // The pack's args carry what this runtime needs (sandboxing, /tmp paths,
+      // single-process); ours are appended so font rendering stays identical.
+      args: [...serverlessChromium.args, '--font-render-hinting=none'],
+    };
+  }
+
+  // Anywhere else: let playwright-core find its own installed browser.
+  return { args: BASE_ARGS };
+}
+
 async function getBrowser(): Promise<Browser> {
   if (global.__mtcBrowser?.isConnected()) return global.__mtcBrowser;
 
-  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH?.trim() || undefined;
-  const browser = await chromium.launch({
-    executablePath,
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none'],
+  // A serverless container can be frozen and thawed between invocations, which
+  // leaves a handle that looks present but is dead. Clearing it before relaunch
+  // means a stale handle costs one cold start, not a failed invoice.
+  global.__mtcBrowser = undefined;
+
+  const { executablePath, args } = await resolveLaunchOptions();
+  const browser = await chromium.launch({ executablePath, args });
+
+  // If the process goes down mid-flight, do not leave the handle cached.
+  browser.on('disconnected', () => {
+    if (global.__mtcBrowser === browser) global.__mtcBrowser = undefined;
   });
+
   global.__mtcBrowser = browser;
   return browser;
 }

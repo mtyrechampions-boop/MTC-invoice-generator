@@ -37,7 +37,17 @@ const isProduction = process.env.NODE_ENV === 'production';
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ['mongoose', 'playwright-core', 'playwright'],
+  serverExternalPackages: ['mongoose', 'playwright-core', 'playwright', '@sparticuz/chromium'],
+  /**
+   * The serverless Chromium pack is a set of brotli archives, not JavaScript,
+   * so Next's tracer does not see them as imports. They have to be named
+   * explicitly or the function deploys without a browser to launch -- which
+   * fails only at run time, on the first invoice someone tries to issue.
+   */
+  outputFileTracingIncludes: {
+    '/api/invoices/[id]/pdf': ['./node_modules/@sparticuz/chromium/bin/**'],
+    '/api/invoices/[id]/finalise': ['./node_modules/@sparticuz/chromium/bin/**'],
+  },
   async headers() {
     return [
       {
