@@ -1,0 +1,53 @@
+{
+  "name": "mtc-invoice-generator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile Tyre Champions Ltd. — standalone invoice generator",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "seed:admin": "tsx --tsconfig tsconfig.scripts.json scripts/seed-admin.ts",
+    "verify:template": "tsx --tsconfig tsconfig.scripts.json scripts/verify-template.ts",
+    "verify": "npm run typecheck && npm run test",
+    "verify:db": "tsx --tsconfig tsconfig.scripts.json scripts/verify-db.ts",
+    "confirm:rule": "tsx --tsconfig tsconfig.scripts.json scripts/confirm-calculation-rule.ts",
+    "snapshot:invoices": "tsx --tsconfig tsconfig.scripts.json scripts/snapshot-invoices.ts",
+    "set:company-name": "tsx --tsconfig tsconfig.scripts.json scripts/set-company-name.ts",
+    "verify:responsive": "node scripts/responsive.mjs",
+    "check:draft": "tsx --tsconfig tsconfig.scripts.json scripts/check-draft-route.ts"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "date-fns": "^4.1.0",
+    "decimal.js": "^10.4.3",
+    "lucide-react": "^0.468.0",
+    "mongoose": "^8.9.5",
+    "next": "^15.5.29",
+    "playwright-core": "^1.49.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^2.6.0",
+    "tailwindcss-animate": "^1.0.7",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.20",
+    "mongodb-memory-server": "^10.1.3",
+    "playwright": "^1.49.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

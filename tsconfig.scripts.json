@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ],
+      "server-only": [
+        "./scripts/stubs/server-only.ts"
+      ]
+    }
+  },
+  "include": [
+    "scripts/**/*",
+    "src/**/*"
+  ]
+}

@@ -1,0 +1,337 @@
+# MTC Invoice Generator
+
+A standalone invoicing application for **Mobile Tyre Champions Ltd.** It replaces
+the manual Microsoft Word process: an employee signs in, fills in the invoice,
+the figures calculate themselves, and finalising it allocates a permanent invoice
+number, renders an A4 PDF that matches the original template, and stores both for
+good.
+
+It is self-contained. It does not touch the MTC public website, the Strapi CMS or
+the CRM database.
+
+---
+
+## What it does
+
+- **Private sign-in.** No public registration. The first administrator account is
+  created once, at `/register`, which is open only while the installation has no
+  accounts and closes permanently -- atomically, in the database -- as soon as one
+  exists. Every account after that is created by an administrator.
+- **Two roles.** Administrators manage accounts, company settings and the audit
+  trail; employees raise and issue invoices. Every check is server-side.
+- **Live dashboard** aggregated in MongoDB and refreshed every 30 seconds: issued
+  invoices, invoiced, paid and outstanding totals, payment-state and draft counts,
+  12 months of monthly totals, recent invoices and recent activity.
+- **Create and edit invoices**, with a dynamic line-item table (add, remove,
+  edit, reorder) and server-calculated figures.
+- **Live preview** rendered by the same React component that produces the PDF, so
+  what is approved on screen is what is issued.
+- **Drafts** that can be saved and come back to, with no invoice number and no PDF.
+- **Finalise** to allocate the next number atomically, snapshot the company
+  details onto the invoice, render the PDF and store it in GridFS.
+- **Permanent history** with search, status, payment and date filters, and
+  pagination.
+- **Authenticated PDF downloads.** Stored PDFs have no public URL.
+- **Void and reissue**, never edit or delete. A finalised invoice is immutable.
+- **Duplicate** any invoice into a fresh draft.
+- **Audit trail** of every sign-in, invoice action, settings change and download.
+
+Invoice numbering starts at **#1021**: the counter is seeded at 1020 and
+incremented atomically, so numbers are sequential, never reused and never
+duplicated even under concurrent finalisation.
+
+---
+
+## The calculation rule
+
+**Confirmed by the business on 3 December 2026: Gross = VALUE, with no additional
+VAT applicable.** Each line's Gross equals its VALUE, the invoice total is the sum
+of the Gross column, and the amount due is the total minus the amount paid. That
+is the `gross-equals-value` rule, and finalisation is enabled.
+
+The supplied Word template shows both columns but leaves every cell blank, so the
+application never inferred the relationship: finalisation was blocked until the
+business stated it. Three named, versioned rules remain implemented and
+selectable in Settings, and every invoice records the rule and engine version it
+was calculated with, so changing the configuration can never alter a document
+already sent to a customer.
+
+Confirming is normally done in Settings. The same action is available out-of-band,
+with the same audit entry:
+
+```bash
+npm run confirm:rule -- --rule gross-equals-value --by you@example.com
+```
+
+See **[docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md)**: item 1 is now closed;
+the Century Gothic licence, the "Hempshire" spelling in the footer and the
+MongoDB credential that needs rotating are still open.
+
+---
+
+## Running it locally
+
+### Requirements
+
+- Node.js 20 or newer
+- A MongoDB connection string (Atlas, or a local server)
+- Chromium for PDF rendering: `npx playwright install chromium`
+
+### Setup
+
+```bash
+npm install
+npx playwright install chromium
+
+cp .env.example .env.local      # then fill in the real values
+```
+
+`.env.local` is gitignored. Fill in at least:
+
+| Variable | What it is |
+| --- | --- |
+| `MONGODB_URI` | Connection string, without a database name |
+| `MONGODB_DB_NAME` | `mtc_invoice_generator` |
+| `SESSION_SECRET` | 32+ random characters; rotating it signs everyone out |
+| `APP_URL` | Public base URL; also the fallback host for the same-origin check |
+
+There is deliberately **no** `SETUP_TOKEN`, `BOOTSTRAP_SECRET` or equivalent, and
+nothing is exposed through a `NEXT_PUBLIC_` variable.
+
+Generate the secrets with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+### Start it
+
+```bash
+npm run dev
+```
+
+On the first connection the console prints a banner. No connection string and no
+credential ever appears in it, and it is printed once per process, not per request:
+
+```
+========================================
+MTC INVOICE GENERATOR
+MongoDB Status: CONNECTED
+Database: mtc_invoice_generator
+========================================
+```
+
+or, if it cannot connect:
+
+```
+========================================
+MTC INVOICE GENERATOR
+MongoDB Status: CONNECTION FAILED
+Reason: Unable to connect to MongoDB Atlas.
+Detail: <the driver's own message>
+Database: mtc_invoice_generator
+========================================
+```
+
+Losing and regaining the connection is logged the same way, as
+`MongoDB Status: DISCONNECTED` and `MongoDB Status: RECONNECTED`.
+
+### Create the first administrator
+
+Either visit `http://localhost:3000/register` -- no token is required, and the page
+only exists while the installation has no accounts -- or:
+
+```bash
+npm run seed:admin -- --email you@example.com --name "Your Name"
+```
+
+Both refuse to run once any account exists. To recover a locked-out
+administrator:
+
+```bash
+npm run seed:admin -- --reset-password --email you@example.com
+```
+
+---
+
+## Checks
+
+```bash
+npm run typecheck          # tsc --noEmit
+npm run test               # 188 tests against a real in-process MongoDB replica set
+npm run verify             # both of the above
+npm run build              # production build
+npm run verify:template    # pixel-diff the rendered invoice against the Word original
+npm run verify:responsive  # measure every page in Chromium at nine widths
+node scripts/smoke.mjs     # start the built app end to end and exercise it
+```
+
+Read-only reports and one-off maintenance, all against the configured database:
+
+```bash
+npm run verify:db                  # record counts and the figures the dashboard shows
+npm run snapshot:invoices          # fingerprint every invoice, to prove none changed
+npm run check:draft -- <invoiceId> # walk the draft-editor route's guards for one record
+npm run confirm:rule -- --rule gross-equals-value --by <email>
+npm run set:company-name -- --name "Mobile Tyre Champions"
+```
+
+`npm run test` starts a single-node MongoDB replica set in-process, so
+transactions behave as they do on Atlas, and drives the real route handlers —
+including their permission checks — rather than a reimplementation of them.
+
+`npm run verify:template` renders the invoice at 300 dpi and compares it with a
+committed rasterisation of the original Word document. It currently reports a
+**3.078 % pixel difference**, which on inspection is antialiasing on glyph
+outlines plus the `£0.00` figures the blank template does not carry. Every
+measured element sits within **±0.7 pt (0.25 mm)** of the original.
+
+`npm run verify:responsive` starts the built application against a throwaway
+in-memory database, drives Chromium through a real sign-in, and loads every page
+at **320, 375, 430, 768, 1024, 1280, 1440, 1920 and 2560 px**. At each width it
+fails if the document scrolls horizontally, if any element sticks out past the
+viewport, if the navigation is unreachable, or if any text drops below 11 px. It
+writes screenshots to `.responsive/` so the layout can be looked at as well as
+measured. It currently reports **101 measurements, all passing**.
+
+This is deliberately a measurement rather than a code review: whether a page is
+responsive is not something that can be established by reading Tailwind classes,
+and the two layout bugs it found (the A4 preview and the 840 px item table each
+stretching their column) both type-checked and built cleanly.
+
+To regenerate the reference image (needs Windows and Word):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/make-reference.ps1
+```
+
+---
+
+## How it is put together
+
+```
+src/
+  app/
+    (auth)/login, (auth)/register       Sign-in and first-run registration
+    dashboard/                          Everything behind the session gate
+      /, invoices/new,
+      invoices/[id], invoices/[id]/edit,
+      history, drafts, settings,
+      settings/password, users
+    middleware.ts                       Preliminary redirects only, never a control
+    api/                                Route handlers; each re-checks permissions
+  components/                           UI primitives, invoice table, editor, preview
+    ui/index.tsx                        Client primitives ('use client')
+    ui/variants.ts                      Style variants - NOT a client module, so a
+                                        Server Component can call them
+  features/
+    calculations/engine.ts              THE ONLY place money arithmetic happens
+    invoice/
+      template-geometry.ts              Measurements taken off the Word original
+      InvoiceDocument.tsx               The single invoice template
+      pagination.ts                     Deterministic page splitting
+      render-html.tsx                   Template -> standalone HTML with assets inlined
+      service.ts                        Drafts, numbering, finalisation, void, duplicate
+      queries.ts                        History filters and dashboard aggregation
+  lib/
+    auth.ts        Sessions, password hashing, login rate limiting
+    permissions.ts Server-side authorisation
+    db.ts          Connection, indexes, the status banners
+    registration.ts Whether first-run registration is still open
+    request-headers.ts Names shared with the edge middleware
+    gridfs.ts      PDF storage
+    pdf.tsx        Chromium rendering
+    money.ts       Decimal arithmetic, pence
+    validation.ts  Zod schemas - the request boundary
+    api.ts         Route wrapper and safe error mapping
+docs/
+  TEMPLATE-AUDIT.md    Every measurement, with how it was taken
+  OPEN-QUESTIONS.md    The four things that need a decision
+scripts/
+  seed-admin.ts            First administrator / password recovery
+  verify-template.ts       Pixel-diff harness
+  make-reference.ps1       Regenerate the Word reference image
+  smoke.mjs                End-to-end run of the built application
+  responsive.mjs           Nine-width layout measurement in Chromium
+  verify-db.ts             Read-only report on the configured database
+  snapshot-invoices.ts     Fingerprint every invoice, to prove none changed
+  check-draft-route.ts     Walk the draft-editor guards for one invoice id
+  confirm-calculation-rule.ts  Record the business's confirmation of the rule
+  set-company-name.ts      Change the display name only
+```
+
+### Decisions worth knowing
+
+**One template, two outputs.** `InvoiceDocument.tsx` is rendered to the screen by
+the preview and to HTML by the PDF path. There is no second layout to drift out
+of step. Assets are inlined as data URIs, so rendering makes no network request
+and does not depend on a session, DNS, or the app being mid-deploy.
+
+**Money is integer pence, everywhere.** `decimal.js` with `ROUND_HALF_UP` does the
+arithmetic; each line is rounded once, and the totals are summed from the already
+rounded line figures, so the printed column always adds up to the printed total.
+
+**Numbers are allocated at finalisation, never before.** A draft has no number.
+Allocation is a single atomic `$inc` on a seeded counter document, with a unique
+partial index on the collection as the backstop. If PDF rendering fails, the
+invoice returns to draft and the allocated number is spent — gaps are acceptable,
+duplicates are not.
+
+**Finalised invoices are immutable.** They carry their own snapshot of the company
+details, so a later change in Settings cannot alter a document already sent to a
+customer. The correction path is void and reissue.
+
+**Sessions are opaque tokens.** 32 random bytes in the cookie; only
+`SHA-256(SESSION_SECRET + token)` is stored. Sessions are revocable server-side
+and are revoked immediately on deactivation, role change or password reset.
+
+**Authorisation is server-side.** Every route handler and every protected page
+calls a permission guard. Hiding a button is presentation, not access control.
+
+**The company display name and the legal name are two different things.**
+Settings holds `companyName` as **Mobile Tyre Champions**, which is what the
+application shows and what is stamped onto each invoice as it is issued. The
+footer line keeps the full registered name, **Mobile Tyre Champions Ltd.**,
+because a limited company must disclose its registered name on its business
+documents (Companies Act 2006 s.82 and the Company, Limited Liability Partnership
+and Business (Names and Trading Disclosures) Regulations 2015). Changing the
+display name does not touch the footer, the registration number, the bank
+details or the telephone number, and it never rewrites an invoice that has
+already been issued: those carry their own snapshot.
+
+**The dashboard is responsive by layout, not by duplication.** One sidebar
+component renders in a fixed column from `lg` up and inside a drawer below it.
+Wide tables render as a table from `md` up and as a stack of cards below it,
+from the same array and the same handlers. Two layouts of the same data, never
+two copies of it.
+
+**Both charts are hand-drawn SVG.** The dashboard needs exactly two shapes, a
+grouped bar chart and a donut, so there is no charting library: no dependency, no
+bundle, and no defaults to fight. Every figure they plot is also present as text
+in a legend or a table, so the charts are a summary rather than the only way to
+read the data.
+
+**NoSQL injection is closed off at the boundary.** Every request body and query
+string is parsed by a Zod schema that produces only primitives; filters are built
+by our own code from those values, never by spreading a request body. See the
+long comment in `src/lib/db.ts` for why the global `sanitizeFilter` setting is
+deliberately not used, and `tests/security.test.ts` for the payloads this is
+tested against.
+
+---
+
+## Deployment
+
+Not yet deployed, by instruction. Nothing has been pushed, merged, deployed, or
+pointed at a DNS record, and no production database has been touched.
+
+When it is time:
+
+1. Rotate the MongoDB credential and scope the database user to
+   `mtc_invoice_generator` only (see docs/OPEN-QUESTIONS.md, item 4).
+2. Set the environment variables in the hosting platform, never in the repository.
+3. Make sure Chromium is available to the runtime. PDF rendering needs it, and
+   the routes that use it already declare `maxDuration = 120` for a cold start.
+4. Visit `/register` once to create the administrator account. Registration then
+   closes itself; there is no token to remove.
+5. Confirm the calculation rule in Settings. Finalisation stays off until then.
