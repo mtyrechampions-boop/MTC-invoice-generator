@@ -58,3 +58,6 @@ desktop.ini
 .vscode/
 *.swp
 *~
+
+.vercel
+.env*
