@@ -1,6 +1,8 @@
 import { route, parseBody, ok, fail } from '@/lib/api';
 import { invoiceDraftSchema, objectId } from '@/lib/validation';
-import { requirePermission, requireUser, userHas, canEditDraft } from '@/lib/permissions';
+import {
+  requirePermission, requireUser, userHas, canEditDraft, canReadInvoice,
+} from '@/lib/permissions';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
 import {
@@ -13,13 +15,22 @@ export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
 
 export const GET = route(async (_request, ctx: Ctx) => {
-  await requirePermission('invoice:read-own');
+  const user = await requirePermission('invoice:read-own');
   const { id } = await ctx.params;
   objectId.parse(id);
 
   await connectToDatabase();
   const invoice = await Invoice.findById(id);
   if (!invoice) return fail('Invoice not found.', 404);
+
+  /**
+   * Holding invoice:read-own is permission to read an invoice, not to read THIS
+   * one. The ownership rule lives in canReadInvoice; the refusal says nothing
+   * about the invoice beyond the fact that this viewer may not have it.
+   */
+  if (!canReadInvoice(user, String(invoice.createdBy))) {
+    return fail('This invoice belongs to another employee.', 403);
+  }
 
   return ok({
     id: String(invoice._id),

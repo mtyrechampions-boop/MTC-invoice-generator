@@ -78,6 +78,9 @@ async function main(): Promise<void> {
   const rule = CALCULATION_RULES[ruleId as RuleId];
   const dryRun = flag('dry-run');
 
+  const { assertMaintenanceScriptAllowed } = await import('../src/lib/write-guard');
+  assertMaintenanceScriptAllowed('confirm-calculation-rule', dryRun);
+
   await connectToDatabase();
   const { CompanySettings } = await import('@/models/CompanySettings');
   const { User } = await import('@/models/User');

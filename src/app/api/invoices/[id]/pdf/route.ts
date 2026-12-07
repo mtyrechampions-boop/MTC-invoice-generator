@@ -3,12 +3,18 @@ import { objectId } from '@/lib/validation';
 import { requirePermission } from '@/lib/permissions';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
-import { getPdfFileInfo } from '@/lib/gridfs';
 import { generateInvoicePdf } from '@/lib/pdf';
 import { invoiceToRenderModel } from '@/features/invoice/service';
 import { storeInvoicePdf, rollbackStoredPdf } from '@/features/invoice/pdf-storage';
-import { serveStoredInvoicePdf } from '@/features/invoice/serve-pdf';
+import {
+  appendPdfRevision,
+  buildBaseRevisionsForRegeneration,
+  DuplicatePdfRevisionError,
+  toObjectIdOrNull,
+} from '@/features/invoice/pdf-revisions';
+import { serveStoredInvoicePdf, parseRevisionQueryParam } from '@/features/invoice/serve-pdf';
 import { recordAudit } from '@/lib/audit';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,8 +45,10 @@ type Ctx = { params: Promise<{ id: string }> };
  */
 export const GET = route(async (request, ctx: Ctx) => {
   const { id } = await ctx.params;
-  const inline = new URL(request.url).searchParams.get('inline') === '1';
-  return serveStoredInvoicePdf(id, inline ? 'inline' : 'attachment');
+  const url = new URL(request.url);
+  const inline = url.searchParams.get('inline') === '1';
+  const revision = parseRevisionQueryParam(request.url);
+  return serveStoredInvoicePdf(id, inline ? 'inline' : 'attachment', revision);
 });
 
 /**
@@ -52,9 +60,23 @@ export const GET = route(async (request, ctx: Ctx) => {
  * regenerated PDF gets its own Cloudinary public id rather than replacing the
  * old asset -- so a failed regeneration cannot leave the invoice pointing at a
  * half-written file, and the superseded copy is still there to produce.
+ *
+ * Governed by invoice:pdf-regenerate, which only a superadmin holds. Reading a
+ * stored PDF is a different and much wider right (invoice:download), checked in
+ * serveStoredInvoicePdf, so an employee can still download every invoice while
+ * being unable to replace the document on one.
  */
+class ConcurrentRegenerationError extends Error {
+  readonly status = 409;
+  constructor() {
+    super('Another PDF regeneration completed before this request. Please reload and try again.');
+    this.name = 'ConcurrentRegenerationError';
+  }
+}
+
 export const POST = route(async (_request, ctx: Ctx) => {
-  const user = await requirePermission('invoice:void'); // superadmin-only capability
+  const user = await requirePermission('invoice:pdf-regenerate');
+  assertProductionWritesAllowed('invoice:pdf-regenerate');
   const { id } = await ctx.params;
   objectId.parse(id);
 
@@ -65,8 +87,10 @@ export const POST = route(async (_request, ctx: Ctx) => {
     return fail('Only a finalised invoice has a PDF to regenerate.', 409);
   }
 
-  const previous = invoice.pdfFileId ? await getPdfFileInfo(invoice.pdfFileId) : null;
-  const revision = Number((previous?.metadata as { revision?: number })?.revision ?? 1) + 1;
+  const expectedVersion = typeof invoice.__v === 'number' ? invoice.__v : null;
+  const expectedPdfFileId = invoice.pdfFileId ?? null;
+
+  const { baseRevisions, nextRevision: revision } = await buildBaseRevisionsForRegeneration(invoice);
 
   const model = await invoiceToRenderModel(invoice);
   const pdf = await generateInvoicePdf(model);
@@ -82,20 +106,65 @@ export const POST = route(async (_request, ctx: Ctx) => {
     revision,
   });
 
+  const generatedAt = new Date();
+  let updatedRevisions;
   try {
-    invoice.set({
-      pdfFileId: stored.gridFsFileId,
-      pdfGeneratedAt: new Date(),
-      pdfStorage: stored.cloudinary,
-      pdfStorageError: stored.cloudinaryError,
-      updatedBy: user.id,
+    updatedRevisions = appendPdfRevision(baseRevisions, {
+      revision,
+      gridFsFileId: stored.gridFsFileId,
+      cloudinaryPublicId: stored.cloudinary?.publicId ?? null,
+      generatedAt,
+      generatedBy: toObjectIdOrNull(user.id),
+      invoiceId: invoice._id,
     });
-    await invoice.save();
+
+    const versionFilter =
+      expectedVersion === null
+        ? { __v: { $exists: false } }
+        : { __v: expectedVersion };
+
+    const committed = await Invoice.findOneAndUpdate(
+      {
+        _id: id,
+        status: 'finalised',
+        pdfFileId: expectedPdfFileId,
+        'pdfRevisions.revision': { $ne: revision },
+        ...versionFilter,
+      },
+      {
+        $set: {
+          pdfFileId: stored.gridFsFileId,
+          pdfGeneratedAt: generatedAt,
+          pdfStorage: stored.cloudinary,
+          pdfStorageError: stored.cloudinaryError,
+          pdfRevisions: updatedRevisions,
+          updatedBy: user.id,
+        },
+        $inc: { __v: 1 },
+      },
+      { new: true, runValidators: true },
+    );
+
+    if (!committed) {
+      throw new ConcurrentRegenerationError();
+    }
   } catch (err) {
-    // The new PDF is uploaded but nothing references it. Take it back out, or
-    // the storage account accumulates files no invoice points at. The previous
-    // revision is untouched, so the invoice still downloads as it did before.
-    const problems = await rollbackStoredPdf(stored);
+    // Only roll back newly stored assets that are NOT referenced on the current
+    // database invoice (protects a concurrent winner if it committed first).
+    const latest = await Invoice.findById(id)
+      .select('pdfStorage.publicId pdfRevisions.cloudinaryPublicId')
+      .lean()
+      .catch(() => null);
+    const candidatePublicId = stored.cloudinary?.publicId ?? null;
+    const publicIdInUse = Boolean(
+      candidatePublicId &&
+        latest &&
+        (latest.pdfStorage?.publicId === candidatePublicId ||
+          (latest.pdfRevisions ?? []).some((r) => r.cloudinaryPublicId === candidatePublicId)),
+    );
+
+    const safeToRollback = publicIdInUse ? { ...stored, cloudinary: null } : stored;
+    const problems = await rollbackStoredPdf(safeToRollback);
     for (const problem of problems) {
       await recordAudit({
         action: 'invoice.pdf-cleanup-failed',
@@ -103,6 +172,9 @@ export const POST = route(async (_request, ctx: Ctx) => {
         invoiceId: id,
         metadata: { problem },
       }).catch(() => undefined);
+    }
+    if (err instanceof ConcurrentRegenerationError || err instanceof DuplicatePdfRevisionError) {
+      return fail(err.message, 409);
     }
     throw err;
   }
@@ -114,6 +186,8 @@ export const POST = route(async (_request, ctx: Ctx) => {
     metadata: {
       invoiceNumber: invoice.invoiceNumber,
       revision,
+      previousRevisionsCount: baseRevisions.length,
+      totalRevisions: updatedRevisions.length,
       compression: stored.compressionStatus,
       storedBytes: stored.storedSize,
     },

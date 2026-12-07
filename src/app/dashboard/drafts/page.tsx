@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { FilePlus2 } from 'lucide-react';
 import { requirePermission } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { listInvoices } from '@/features/invoice/queries';
 import { invoiceQuerySchema } from '@/lib/validation';
 import {
@@ -25,7 +26,7 @@ export default async function DraftsPage({
     dir?: string;
   }>;
 }) {
-  const user = await requirePermission('invoice:read-own');
+  const user = await withPageAuth(() => requirePermission('invoice:read-own'));
   const { page: pageParam, mine, search, sort, dir } = await searchParams;
 
   const onlyMine = mine !== '0';

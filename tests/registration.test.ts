@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { disconnectFromDatabase } from '@/lib/db';
@@ -557,5 +557,15 @@ describe('the user listing', () => {
     // '.*' would match everything if it were compiled as a pattern.
     const res = await listUsers(getRequest('/api/users?search=.*'));
     expect((await readJson<{ total: number }>(res)).total).toBe(0);
+  });
+
+  it('stays open when users is empty even if estimatedDocumentCount() returns stale metadata', async () => {
+    const spy = vi.spyOn(User, 'estimatedDocumentCount').mockResolvedValue(1);
+    try {
+      const res = await registrationStatus(getRequest('/api/auth/register'));
+      expect((await readJson<{ registrationOpen: boolean }>(res)).registrationOpen).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -5,6 +5,7 @@ import { connectToDatabase } from '@/lib/db';
 import { User } from '@/models/User';
 import { revokeAllSessionsForUser } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,7 @@ type Ctx = { params: Promise<{ id: string }> };
  */
 export const DELETE = route(async (_request, ctx: Ctx) => {
   const actor = await requirePermission('user:manage');
+  assertProductionWritesAllowed('user:revoke-sessions');
   const { id } = await ctx.params;
   objectId.parse(id);
 

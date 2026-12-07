@@ -1,4 +1,5 @@
 import { requireUser, userHas } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { connectToDatabase } from '@/lib/db';
 import { User, type UserDoc } from '@/models/User';
 import { Session } from '@/models/Session';
@@ -25,7 +26,7 @@ export default async function UsersPage({
   // Superadmin only, checked here on the server rather than by hiding the nav
   // link -- and /api/users and /api/users/[id] check the same permission
   // independently, so neither layer is load-bearing on its own.
-  const actor = await requireUser();
+  const actor = await withPageAuth(() => requireUser());
   if (!userHas(actor, 'user:manage')) {
     return (
       <div className="mx-auto max-w-xl">

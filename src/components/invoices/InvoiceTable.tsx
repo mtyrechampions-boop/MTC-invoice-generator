@@ -3,9 +3,10 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Download, Copy, Eye, Pencil, Trash2, Loader2 } from 'lucide-react';
+import { Download, Copy, Eye, Pencil, FilePenLine, Trash2, Loader2 } from 'lucide-react';
 import {
   Badge, Table, THead, TBody, TR, TH, TD, EmptyState, Dialog, Button, Alert,
+  Textarea, Label, FieldError,
 } from '@/components/ui';
 import { formatGBP } from '@/lib/money';
 import { formatInvoiceDate, formatDateTime } from '@/lib/utils';
@@ -37,19 +38,22 @@ const ICON_BUTTON =
  *
  * Nothing here is a placeholder: the download link is the real endpoint and is
  * replaced by a disabled marker with a reason when the invoice has no PDF yet,
- * Edit only appears for a draft, because a finalised invoice is immutable and
- * its editor route would redirect straight back, and Delete only appears when
- * the server has already said this viewer may delete this row.
+ * Edit and Delete both appear only when the server has already said this viewer
+ * may do that to this row. Edit is withheld from a finalised invoice, which is
+ * immutable and whose editor route would redirect straight back, and from
+ * another employee's draft, which the editor refuses to save.
  */
 function RowActions({
   row,
   busy,
   onDuplicate,
+  onCorrect,
   onDelete,
 }: {
   row: InvoiceListRow;
   busy: boolean;
   onDuplicate: () => void;
+  onCorrect: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -62,15 +66,27 @@ function RowActions({
       >
         <Eye className="h-4 w-4" />
       </Link>
-      {row.status === 'draft' ? (
+      {row.canEdit ? (
         <Link
-          href={`/dashboard/invoices/${row.id}/edit`}
+          href={`/dashboard/invoices/${row.id}/edit?returnTo=history`}
           className={ICON_BUTTON}
           title="Edit draft"
           aria-label="Edit draft"
         >
           <Pencil className="h-4 w-4" />
         </Link>
+      ) : null}
+      {row.canCorrect ? (
+        <button
+          type="button"
+          onClick={onCorrect}
+          disabled={busy}
+          className={`${ICON_BUTTON} disabled:opacity-50`}
+          title="Correct / Reissue invoice"
+          aria-label={`Correct / Reissue invoice #${row.invoiceNumber ?? ''}`}
+        >
+          <FilePenLine className="h-4 w-4" />
+        </button>
       ) : null}
       {row.hasPdf ? (
         <a
@@ -157,6 +173,12 @@ export function InvoiceTable({
   const [pendingDelete, setPendingDelete] = React.useState<InvoiceListRow | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  const [pendingCorrect, setPendingCorrect] = React.useState<InvoiceListRow | null>(null);
+  const [correctReason, setCorrectReason] = React.useState('');
+  const [correctReasonError, setCorrectReasonError] = React.useState<string | null>(null);
+  const [correctError, setCorrectError] = React.useState<string | null>(null);
+  const [correcting, setCorrecting] = React.useState(false);
+  const actionLockRef = React.useRef(false);
 
   /**
    * Delete the row the dialog is open for.
@@ -190,15 +212,65 @@ export function InvoiceTable({
     }
   }
 
+  async function confirmCorrectReissue() {
+    if (!pendingCorrect || actionLockRef.current) return;
+    const trimmedReason = correctReason.trim();
+    if (!trimmedReason) {
+      setCorrectReasonError('A reason is required — it is recorded against the voided invoice.');
+      return;
+    }
+    setCorrectReasonError(null);
+    setCorrectError(null);
+    actionLockRef.current = true;
+    setCorrecting(true);
+    try {
+      const voidRes = await fetch(`/api/invoices/${pendingCorrect.id}/void`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: trimmedReason }),
+      });
+      const voidData = (await voidRes.json().catch(() => ({}))) as { error?: string };
+      if (!voidRes.ok) {
+        setCorrectError(voidData.error ?? 'Could not void the original invoice.');
+        return;
+      }
+
+      const dupRes = await fetch(`/api/invoices/${pendingCorrect.id}/duplicate`, {
+        method: 'POST',
+      });
+      const dupData = (await dupRes.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!dupRes.ok || !dupData.id) {
+        router.refresh();
+        setCorrectError(
+          dupData.error ??
+            'The original invoice was voided, but a replacement draft could not be created. Use Duplicate to copy it.',
+        );
+        return;
+      }
+
+      setPendingCorrect(null);
+      setCorrectReason('');
+      router.push(`/dashboard/invoices/${dupData.id}/edit?returnTo=history`);
+    } catch {
+      setCorrectError('Could not reach the server.');
+    } finally {
+      setCorrecting(false);
+      actionLockRef.current = false;
+    }
+  }
+
   async function duplicate(id: string) {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
     setBusyId(id);
     try {
       const res = await fetch(`/api/invoices/${id}/duplicate`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.id) router.push(`/dashboard/invoices/${data.id}/edit`);
+      if (res.ok && data.id) router.push(`/dashboard/invoices/${data.id}/edit?returnTo=history`);
       else window.alert(data.error ?? 'Could not duplicate the invoice.');
     } finally {
       setBusyId(null);
+      actionLockRef.current = false;
     }
   }
 
@@ -277,6 +349,12 @@ export function InvoiceTable({
                 row={row}
                 busy={busyId === row.id}
                 onDuplicate={() => duplicate(row.id)}
+                onCorrect={() => {
+                  setCorrectError(null);
+                  setCorrectReasonError(null);
+                  setCorrectReason('');
+                  setPendingCorrect(row);
+                }}
                 onDelete={() => {
                   setDeleteError(null);
                   setPendingDelete(row);
@@ -386,6 +464,12 @@ export function InvoiceTable({
                       row={row}
                       busy={busyId === row.id}
                       onDuplicate={() => duplicate(row.id)}
+                      onCorrect={() => {
+                        setCorrectError(null);
+                        setCorrectReasonError(null);
+                        setCorrectReason('');
+                        setPendingCorrect(row);
+                      }}
                       onDelete={() => {
                         setDeleteError(null);
                         setPendingDelete(row);
@@ -430,6 +514,45 @@ export function InvoiceTable({
             number {pendingDelete.invoiceNumber} is never reused.
           </Alert>
         ) : null}
+      </Dialog>
+
+      <Dialog
+        open={pendingCorrect !== null}
+        onClose={() => {
+          if (!correcting) setPendingCorrect(null);
+        }}
+        title={`Correct / Reissue invoice #${pendingCorrect?.invoiceNumber ?? ''}?`}
+        description="Finalised invoices cannot be edited in place. Continuing will void the issued invoice (preserving its record, number and original PDF) and open a new replacement draft so you can make changes and issue the next invoice number."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setPendingCorrect(null)}
+              disabled={correcting}
+            >
+              Cancel
+            </Button>
+            <Button onClick={confirmCorrectReissue} loading={correcting}>
+              Void & Edit Replacement
+            </Button>
+          </>
+        }
+      >
+        {correctError ? (
+          <Alert tone="danger" className="mb-3">
+            {correctError}
+          </Alert>
+        ) : null}
+        <Label htmlFor="correctReissueReason">Reason for correction</Label>
+        <Textarea
+          id="correctReissueReason"
+          rows={3}
+          value={correctReason}
+          onChange={(e) => setCorrectReason(e.target.value)}
+          placeholder="For example: updated vehicle registration or line item pricing."
+          aria-invalid={Boolean(correctReasonError)}
+        />
+        <FieldError>{correctReasonError}</FieldError>
       </Dialog>
     </>
   );

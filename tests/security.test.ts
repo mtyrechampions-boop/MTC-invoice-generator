@@ -3,6 +3,7 @@ import { createSession, SESSION_COOKIE } from '@/lib/auth';
 import { disconnectFromDatabase, redactUri } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
 import { User } from '@/models/User';
+import { Session } from '@/models/Session';
 import { closeBrowser } from '@/lib/pdf';
 
 import { POST as login } from '@/app/api/auth/login/route';
@@ -13,11 +14,17 @@ import { GET as getInvoice, PUT as updateInvoice, DELETE as deleteInvoice } from
 import { POST as finaliseRoute } from '@/app/api/invoices/[id]/finalise/route';
 import { POST as voidRoute } from '@/app/api/invoices/[id]/void/route';
 import { GET as downloadPdf, POST as regeneratePdf } from '@/app/api/invoices/[id]/pdf/route';
-import { POST as calculateRoute } from '@/app/api/invoices/calculate/route';
+import { GET as downloadFile } from '@/app/api/invoices/[id]/download/route';
+import { POST as duplicateRoute } from '@/app/api/invoices/[id]/duplicate/route';
+import { POST as restoreRoute } from '@/app/api/invoices/[id]/restore/route';
+import {
+  POST as calculateRoute, GET as calculationDefaults,
+} from '@/app/api/invoices/calculate/route';
 import { GET as getSettings, PUT as putSettings } from '@/app/api/settings/route';
 import { GET as dashboardRoute } from '@/app/api/dashboard/route';
 import { GET as listUsers, POST as createUser } from '@/app/api/users/route';
-import { PATCH as patchUser } from '@/app/api/users/[id]/route';
+import { GET as getUser, PATCH as patchUser } from '@/app/api/users/[id]/route';
+import { DELETE as revokeSessions } from '@/app/api/users/[id]/sessions/route';
 
 import {
   resetDatabase, createTestUser, confirmCalculationRule, unconfirmCalculationRule,
@@ -25,6 +32,45 @@ import {
   ctx, readJson, draftPayload, TEST_PASSWORD,
 } from './helpers';
 import { resetRequestContext, setCookie, getCookie } from './stubs/next-headers';
+import { roleHas } from '@/lib/permissions';
+import { readFileSync as readSource, readdirSync } from 'node:fs';
+import { join, sep } from 'node:path';
+
+/**
+ * Which handler each row of the anonymous-caller list stands for, written as
+ * '<route directory>:<METHOD>'.
+ *
+ * It sits beside the list it describes so the two are edited together, and it is
+ * read by 'the enumerations name every route handler' at the bottom of this
+ * file, which compares it with the route files on disk. That comparison is what
+ * makes the list trustworthy: a handler added later and not covered here fails
+ * the suite instead of passing unnoticed.
+ */
+const ANONYMOUS_COVERAGE = [
+  'auth/change-password:POST',
+  'dashboard:GET',
+  'invoices:GET',
+  'invoices:POST',
+  'invoices/[id]:GET',
+  'invoices/[id]:PUT',
+  'invoices/[id]:DELETE',
+  'invoices/[id]/download:GET',
+  'invoices/[id]/duplicate:POST',
+  'invoices/[id]/finalise:POST',
+  'invoices/[id]/pdf:GET',
+  'invoices/[id]/pdf:POST',
+  'invoices/[id]/restore:POST',
+  'invoices/[id]/void:POST',
+  'invoices/calculate:GET',
+  'invoices/calculate:POST',
+  'settings:GET',
+  'settings:PUT',
+  'users:GET',
+  'users:POST',
+  'users/[id]:GET',
+  'users/[id]:PATCH',
+  'users/[id]/sessions:DELETE',
+];
 
 afterAll(async () => {
   await closeBrowser();
@@ -37,6 +83,22 @@ beforeEach(async () => {
 
 const SOME_ID = '0123456789abcdef01234567';
 
+/**
+ * WHY THESE TWO LISTS ARE EXHAUSTIVE, AND WHY THAT IS CHECKED
+ * ==========================================================
+ *
+ * A guard test that covers most routes proves very little. The route somebody
+ * adds next is the one that will ship without a guard, and a list that does not
+ * name it passes anyway. So the anonymous-caller list is compared against the
+ * route files on disk by the last describe in this file.
+ *
+ * Every call below uses SOME_ID, an id no invoice and no account has. That is
+ * deliberate: a 401 or a 403 can then only have come from the guard, because
+ * there is nothing to find. Delete the guard and the handler runs on, fails to
+ * find the record, and answers 404 — so each assertion breaks the moment the
+ * authorisation it describes stops happening, which is the only reason to
+ * believe it.
+ */
 describe('every API route refuses an anonymous caller', () => {
   it('returns 401, with no data in the body', async () => {
     const calls: Array<[string, Promise<Response>]> = [
@@ -49,13 +111,22 @@ describe('every API route refuses an anonymous caller', () => {
       ['POST void', voidRoute(jsonRequest(`/api/invoices/${SOME_ID}/void`, { reason: 'x' }), ctx({ id: SOME_ID }))],
       ['GET pdf', downloadPdf(getRequest(`/api/invoices/${SOME_ID}/pdf`), ctx({ id: SOME_ID }))],
       ['POST pdf', regeneratePdf(jsonRequest(`/api/invoices/${SOME_ID}/pdf`), ctx({ id: SOME_ID }))],
+      ['GET download', downloadFile(getRequest(`/api/invoices/${SOME_ID}/download`), ctx({ id: SOME_ID }))],
+      ['POST duplicate', duplicateRoute(jsonRequest(`/api/invoices/${SOME_ID}/duplicate`), ctx({ id: SOME_ID }))],
+      ['POST restore', restoreRoute(jsonRequest(`/api/invoices/${SOME_ID}/restore`), ctx({ id: SOME_ID }))],
       ['POST calculate', calculateRoute(jsonRequest('/api/invoices/calculate', draftPayload()))],
+      ['GET calculate', calculationDefaults(getRequest('/api/invoices/calculate'))],
+      ['POST change-password', changePassword(jsonRequest('/api/auth/change-password', {
+        currentPassword: TEST_PASSWORD, newPassword: 'BrandNewPassword1',
+      }))],
       ['GET settings', getSettings(getRequest('/api/settings'))],
       ['PUT settings', putSettings(jsonRequest('/api/settings', {}, 'PUT'))],
       ['GET dashboard', dashboardRoute(getRequest('/api/dashboard'))],
       ['GET users', listUsers(getRequest('/api/users'))],
       ['POST users', createUser(jsonRequest('/api/users', { name: 'X', email: 'x@y.com', role: 'employee', password: 'Password1234' }))],
+      ['GET users/:id', getUser(getRequest(`/api/users/${SOME_ID}`), ctx({ id: SOME_ID }))],
       ['PATCH users/:id', patchUser(jsonRequest(`/api/users/${SOME_ID}`, { name: 'X' }, 'PATCH'), ctx({ id: SOME_ID }))],
+      ['DELETE users/:id/sessions', revokeSessions(jsonRequest(`/api/users/${SOME_ID}/sessions`, undefined, 'DELETE'), ctx({ id: SOME_ID }))],
     ];
 
     for (const [label, promise] of calls) {
@@ -64,10 +135,16 @@ describe('every API route refuses an anonymous caller', () => {
       const text = await res.text();
       expect(text, label).not.toContain('mongodb');
       expect(text, label).not.toContain('passwordHash');
+      // Nor anybody's address, name or role: a 401 body carries the refusal and
+      // nothing an unauthenticated caller could mine.
+      expect(text, label).not.toContain('@example.com');
+      expect(text, label).not.toContain('superadmin');
     }
 
-    // Nothing was written.
+    // Nothing was written: not an invoice, not an account, not a session.
     expect(await Invoice.countDocuments({})).toBe(0);
+    expect(await User.countDocuments({})).toBe(0);
+    expect(await Session.countDocuments({})).toBe(0);
   }, 120_000);
 
   it('refuses a forged or revoked session cookie', async () => {
@@ -101,6 +178,9 @@ describe('an employee cannot reach a superadmin capability', () => {
       ['PUT settings', putSettings(jsonRequest('/api/settings', { calculation: { calculationRuleId: 'gross-equals-value', vatRatePercent: 0, calculationRuleConfirmed: true } }, 'PUT'))],
       ['POST void', voidRoute(jsonRequest(`/api/invoices/${SOME_ID}/void`, { reason: 'x' }), ctx({ id: SOME_ID }))],
       ['POST regenerate pdf', regeneratePdf(jsonRequest(`/api/invoices/${SOME_ID}/pdf`), ctx({ id: SOME_ID }))],
+      ['POST restore', restoreRoute(jsonRequest(`/api/invoices/${SOME_ID}/restore`), ctx({ id: SOME_ID }))],
+      ['GET users/:id', getUser(getRequest(`/api/users/${SOME_ID}`), ctx({ id: SOME_ID }))],
+      ['DELETE users/:id/sessions', revokeSessions(jsonRequest(`/api/users/${SOME_ID}/sessions`, undefined, 'DELETE'), ctx({ id: SOME_ID }))],
     ];
 
     for (const [label, promise] of forbidden) {
@@ -178,6 +258,205 @@ describe("one employee cannot overwrite another's draft", () => {
       ctx({ id }),
     );
     expect(adminEdit.status).toBe(200);
+  });
+});
+
+describe('an employee cannot reach another account through the user routes', () => {
+  /**
+   * The account-detail and session-revocation routes, aimed at a DIFFERENT
+   * account that really exists.
+   *
+   * Aiming at a real account rather than a missing id is the point here. The
+   * harm these two routes could do is not an employee seeing an error, it is an
+   * employee reading a colleague's details, or signing them out of the machine
+   * they are working at. So the account exists, it has a live session, and the
+   * test checks the session is still live afterwards.
+   */
+  it('cannot read another account and cannot sign it out', async () => {
+    // Order matters, because the stubbed cookie jar is one browser: the other
+    // account's session is issued first and left live in the database, then the
+    // employee signs in, and the employee is who the handlers below see.
+    const victim = await createTestUser({ role: 'superadmin', email: 'victim@example.com' });
+    await createSession(String(victim._id));
+    const victimId = String(victim._id);
+
+    const employee = await createTestUser({ role: 'employee', email: 'nosy@example.com' });
+    await createSession(String(employee._id));
+
+    const live = () => Session.countDocuments({
+      userId: victim._id, revokedAt: null, expiresAt: { $gt: new Date() },
+    });
+    expect(await live()).toBe(1);
+
+    const read = await getUser(getRequest(`/api/users/${victimId}`), ctx({ id: victimId }));
+    expect(read.status).toBe(403);
+    const body = await read.text();
+    expect(body).not.toContain('victim@example.com');
+    expect(body).not.toContain('passwordHash');
+
+    const revoke = await revokeSessions(
+      jsonRequest(`/api/users/${victimId}/sessions`, undefined, 'DELETE'),
+      ctx({ id: victimId }),
+    );
+    expect(revoke.status).toBe(403);
+
+    // The refusal changed nothing: the other account is still signed in.
+    expect(await live()).toBe(1);
+  });
+});
+
+describe('an employee cannot restore an invoice taken out of the books', () => {
+  it('is refused, and the invoice stays deleted', async () => {
+    const admin = await createTestUser({ role: 'superadmin', email: 'admin@example.com' });
+    await createSession(String(admin._id));
+
+    /**
+     * Written straight to the collection rather than issued through the finalise
+     * route, which would start Chromium to render a PDF this test never looks
+     * at. What the restore guard needs is an invoice with deletedAt set; how it
+     * came to be deleted is not the subject here, and tests/deletion.test.ts
+     * covers that path in full.
+     */
+    const invoice = await Invoice.create({
+      invoiceNumber: 1021,
+      invoiceDate: new Date('2026-12-03T00:00:00.000Z'),
+      status: 'finalised',
+      vehicleDetails: { registrationNumber: 'AB12 CDE', vehicleModel: 'Ford Transit', colour: 'White' },
+      customerDetails: { name: 'A Customer Ltd.', address: '1 Example Street' },
+      items: [],
+      totalAmountPence: 22_000,
+      totalValuePence: 22_000,
+      amountPaidPence: 0,
+      balanceDuePence: 22_000,
+      calculationRuleId: 'gross-equals-value',
+      createdBy: admin._id,
+      updatedBy: admin._id,
+      deletedAt: new Date('2026-12-04T00:00:00.000Z'),
+      deletedBy: admin._id,
+    });
+    const id = String(invoice._id);
+
+    const employee = await createTestUser({ role: 'employee', email: 'emp@example.com' });
+    await createSession(String(employee._id));
+
+    const res = await restoreRoute(jsonRequest(`/api/invoices/${id}/restore`), ctx({ id }));
+    expect(res.status).toBe(403);
+
+    // Still out of the books, and still holding its number.
+    const after = await Invoice.findById(id).lean();
+    expect(after!.deletedAt).toBeInstanceOf(Date);
+    expect(after!.invoiceNumber).toBe(1021);
+  });
+});
+
+describe('regenerating a PDF has a permission of its own', () => {
+  /**
+   * The handler used to guard on invoice:void, which worked only because one
+   * role happened to hold both. These assertions are about the permission
+   * itself, so granting or revoking one can no longer move the other by
+   * accident.
+   */
+  it('is held by a superadmin and not by an employee', () => {
+    expect(roleHas('superadmin', 'invoice:pdf-regenerate')).toBe(true);
+    expect(roleHas('employee', 'invoice:pdf-regenerate')).toBe(false);
+  });
+
+  it('leaves downloading and voiding exactly as they were', () => {
+    // Downloading is a far wider right and must stay that way: an employee
+    // prints invoices all day, and must not be stopped by a change to who may
+    // replace the document.
+    expect(roleHas('employee', 'invoice:download')).toBe(true);
+    expect(roleHas('superadmin', 'invoice:download')).toBe(true);
+    expect(roleHas('employee', 'invoice:void')).toBe(false);
+    expect(roleHas('superadmin', 'invoice:void')).toBe(true);
+  });
+
+  it('lets a superadmin through the guard and stops an employee at it', async () => {
+    await confirmCalculationRule();
+    const admin = await createTestUser({ role: 'superadmin', email: 'admin-pdf@example.com' });
+    await createSession(String(admin._id));
+
+    const draft = await createInvoice(jsonRequest('/api/invoices', draftPayload()));
+    const { id } = await readJson<{ id: string }>(draft);
+
+    /**
+     * 409, not 200: a draft has no issued PDF to replace. That is the handler's
+     * own answer, and it is exactly what this test wants to see — the superadmin
+     * got PAST the permission check and was stopped by the business rule. The
+     * full regeneration round-trip, and the proof that the figures survive it,
+     * live in tests/pdf.test.ts where Chromium is already running.
+     */
+    const allowed = await regeneratePdf(jsonRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
+    expect(allowed.status).toBe(409);
+
+    const employee = await createTestUser({ role: 'employee', email: 'emp-pdf@example.com' });
+    await createSession(String(employee._id));
+
+    const refused = await regeneratePdf(jsonRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
+    expect(refused.status).toBe(403);
+  });
+});
+
+describe('the enumerations name every route handler', () => {
+  /**
+   * GUARDING THE GUARD
+   * ==================
+   *
+   * The lists above are worth having only if they are complete, and completeness
+   * is not something a reader can keep checking by eye as the application grows.
+   * So every route file is read off disk and every exported handler has to be
+   * accounted for: either the anonymous-caller list covers it, or it is on the
+   * short, explicit list of endpoints that are open by design.
+   *
+   * This is the test that fails when somebody adds a route and forgets it — the
+   * failure the audit asked for.
+   */
+  const PUBLIC_BY_DESIGN = new Set([
+    // Signing in cannot require being signed in.
+    'auth/login:POST',
+    // Signing out is harmless, and must work even with a dead cookie.
+    'auth/logout:POST',
+    // First-run setup, closed permanently by the InitialSetup latch. Covered by
+    // its own describe below and by tests/registration.test.ts.
+    'auth/register:GET',
+    'auth/register:POST',
+  ]);
+
+  function routeFiles(dir: string): string[] {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...routeFiles(full));
+      else if (entry.name === 'route.ts') out.push(full);
+    }
+    return out;
+  }
+
+  it('leaves no exported handler unaccounted for', () => {
+    const apiRoot = join(process.cwd(), 'src', 'app', 'api');
+    const handlers: string[] = [];
+
+    for (const file of routeFiles(apiRoot)) {
+      const route = file
+        .slice(apiRoot.length + 1)
+        .split(sep)
+        .join('/')
+        .replace(/\/route\.ts$/, '');
+      for (const match of readSource(file, 'utf8').matchAll(/export const (GET|POST|PUT|PATCH|DELETE)\b/g)) {
+        handlers.push(`${route}:${match[1]}`);
+      }
+    }
+
+    // Sanity: the walk found the API, not an empty directory.
+    expect(handlers.length).toBeGreaterThan(15);
+
+    const covered = new Set([...PUBLIC_BY_DESIGN, ...ANONYMOUS_COVERAGE]);
+    expect(handlers.filter((h) => !covered.has(h)).sort()).toEqual([]);
+
+    // And in the other direction: the manifest must not claim a route that no
+    // longer exists, or it would go on asserting coverage of nothing.
+    const real = new Set(handlers);
+    expect(ANONYMOUS_COVERAGE.filter((h) => !real.has(h))).toEqual([]);
   });
 });
 

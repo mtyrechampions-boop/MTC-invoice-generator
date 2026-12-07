@@ -4,7 +4,10 @@
   "private": true,
   "description": "Mobile Tyre Champions Ltd. — standalone invoice generator",
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev-isolated.mjs",
+    "dev:isolated": "node scripts/dev-isolated.mjs",
+    "db:local": "node scripts/local-mongodb.mjs",
+    "dev:configured": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",

@@ -94,4 +94,19 @@ export interface InvoiceListRow {
    * know whether to draw a button, not how the rule works.
    */
   canDelete: boolean;
+  /**
+   * Whether this viewer may open this row in the editor, decided by the same
+   * rule the editor route itself applies: it must still be a draft, and an
+   * employee may only edit one they created.
+   *
+   * This is a drawing instruction, not an authorisation. The server refuses the
+   * edit either way; sending the answer with the row simply stops the table
+   * offering a pencil that leads to a refusal page.
+   */
+  canEdit: boolean;
+  /**
+   * Whether this viewer may void and reissue a finalised invoice from the list
+   * (requires invoice:void and invoice:duplicate). Never shown on drafts or voided rows.
+   */
+  canCorrect: boolean;
 }

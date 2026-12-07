@@ -10,6 +10,7 @@ import {
   activeSessionsForUser,
 } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 import { AuditLog, type AuditAction } from '@/models/AuditLog';
 import { Invoice } from '@/models/Invoice';
 
@@ -66,6 +67,7 @@ export const GET = route(async (_request, ctx: Ctx) => {
 
 export const PATCH = route(async (request, ctx: Ctx) => {
   const actor = await requirePermission('user:manage');
+  assertProductionWritesAllowed('user:update');
   const { id } = await ctx.params;
   objectId.parse(id);
 

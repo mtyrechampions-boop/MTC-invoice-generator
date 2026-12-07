@@ -227,21 +227,19 @@ export const TABLE = {
   headerTextOffset: 1.4,
 
   /**
-   * The seven columns, EXACT from the document's `w:tblGrid` (twips/20):
-   * 1369, 1865, 1191, 1345, 1142, 1448, 1445 twips. They sum to 490.25 pt.
+   * The six VAT-invoice columns (Part Number, Description, Quantity, Price,
+   * Vat Rate, Gross), redistributed across the full 491.6 pt table width after
+   * removing the Value column from display.
    *
-   * The labels are the template's own capitalisation, including "Vat Rate" --
-   * not "VAT Rate". It is the business's document and reproducing it is the
-   * job; silently correcting their house style is not.
+   * The labels preserve the template's own capitalisation, including "Vat Rate".
    */
   columns: [
-    { key: 'partNumber', label: 'Part Number', width: 68.45, align: 'left' },
-    { key: 'description', label: 'Description', width: 93.25, align: 'left' },
-    { key: 'quantity', label: 'Quantity', width: 59.55, align: 'right' },
-    { key: 'price', label: 'Price', width: 67.25, align: 'right' },
-    { key: 'vatRate', label: 'Vat Rate', width: 57.1, align: 'right' },
-    { key: 'value', label: 'Value', width: 72.4, align: 'right' },
-    { key: 'gross', label: 'Gross', width: 72.25, align: 'right' },
+    { key: 'partNumber', label: 'Part Number', width: 72, align: 'left' },
+    { key: 'description', label: 'Description', width: 141, align: 'left' },
+    { key: 'quantity', label: 'Quantity', width: 60, align: 'right' },
+    { key: 'price', label: 'Price', width: 72, align: 'right' },
+    { key: 'vatRate', label: 'Vat Rate', width: 66, align: 'right' },
+    { key: 'gross', label: 'Gross', width: 80.6, align: 'right' },
   ],
 
   /**
@@ -264,15 +262,15 @@ export const TABLE = {
   ],
 
   /**
-   * The totals rows. EXACT from the XML: `w:gridSpan` 4 then 3, which is why
-   * the label cell covers the first four columns and the amount cell the last
-   * three. The previous six-column template spanned 4 then 2.
+   * The totals rows span the first four columns (Part Number, Description,
+   * Quantity, Price) for the label and the last two columns (Vat Rate, Gross)
+   * for the monetary amount.
    *
    * "BALANCE PAID" is the new template's wording; the previous one said
    * "AMOUNT PAID". Reproduced as supplied.
    */
   totalsLabelSpan: 4,
-  totalsAmountSpan: 3,
+  totalsAmountSpan: 2,
   totalsRows: ['TOTAL AMOUNT', 'BALANCE PAID', 'BALANCE DUE'] as const,
   legacyTotalsLabelSpan: 4,
   legacyTotalsAmountSpan: 2,

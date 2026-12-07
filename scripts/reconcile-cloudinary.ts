@@ -53,6 +53,9 @@ async function main(): Promise<void> {
     return;
   }
 
+  const { assertMaintenanceScriptAllowed } = await import('../src/lib/write-guard');
+  assertMaintenanceScriptAllowed('reconcile-cloudinary', !CONFIRM);
+
   const { connectToDatabase } = await import('@/lib/db');
   const { Invoice } = await import('@/models/Invoice');
   await connectToDatabase();

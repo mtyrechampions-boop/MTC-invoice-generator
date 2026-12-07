@@ -7,6 +7,10 @@ import {
   checkLoginRateLimit, recordFailedLogin, clearLoginRateLimit,
 } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
+import {
+  assertProductionWritesAllowed,
+  isProductionReadOnlyMode,
+} from '@/lib/write-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,15 +41,18 @@ export const POST = route(async (request) => {
   const passwordMatches = await verifyPassword(password, hash);
 
   if (!user || !passwordMatches || !user.isActive) {
-    await recordFailedLogin(email, ip);
-    await recordAudit({
-      action: 'auth.login-failed',
-      userEmail: email,
-      metadata: { reason: !user ? 'no-account' : !passwordMatches ? 'bad-password' : 'inactive' },
-    });
+    if (!isProductionReadOnlyMode()) {
+      await recordFailedLogin(email, ip);
+      await recordAudit({
+        action: 'auth.login-failed',
+        userEmail: email,
+        metadata: { reason: !user ? 'no-account' : !passwordMatches ? 'bad-password' : 'inactive' },
+      });
+    }
     return fail('Those sign-in details were not recognised.', 401);
   }
 
+  assertProductionWritesAllowed('auth:login-session');
   await clearLoginRateLimit(email, ip);
 
   // Rotate: whatever session identifier the browser arrived with is revoked and

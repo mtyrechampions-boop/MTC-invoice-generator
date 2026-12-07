@@ -3,6 +3,7 @@ import {
   KeyRound, Building2, Calculator, Hash, FileText, ShieldCheck, Users, Check, Minus, Percent,
 } from 'lucide-react';
 import { requirePermission, userHas } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { getCompanySettings, peekNextInvoiceNumber } from '@/features/invoice/service';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { MAX_PDF_BYTES } from '@/features/invoice/pdf-compress';
@@ -79,7 +80,7 @@ function Fact({
 }
 
 export default async function SettingsPage() {
-  const user = await requirePermission('settings:read');
+  const user = await withPageAuth(() => requirePermission('settings:read'));
   const s = await getCompanySettings();
 
   /**

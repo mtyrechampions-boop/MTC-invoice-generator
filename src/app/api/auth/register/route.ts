@@ -6,6 +6,7 @@ import { InitialSetup, INITIAL_SETUP_LATCH } from '@/models/InitialSetup';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { isRegistrationOpen } from '@/lib/registration';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,6 +52,7 @@ export const GET = route(async () => {
 });
 
 export const POST = route(async (request) => {
+  assertProductionWritesAllowed('auth:register');
   await connectToDatabase();
 
   // 1. Cheap pre-check.

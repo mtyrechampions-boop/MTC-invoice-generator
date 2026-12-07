@@ -15,6 +15,7 @@ import {
   purgeInvoicePdf,
   type StoredPdf,
 } from './pdf-storage';
+import { appendPdfRevision, toObjectIdOrNull } from './pdf-revisions';
 import { generateInvoicePdf } from '@/lib/pdf';
 import { recordAudit } from '@/lib/audit';
 import { pdfFilename } from '@/lib/utils';
@@ -27,6 +28,10 @@ import {
   type RawInvoiceItem,
 } from '@/features/calculations/engine';
 import type { SessionUser } from '@/lib/auth';
+import {
+  assertProductionWritesAllowed,
+  isProductionReadOnlyMode,
+} from '@/lib/write-guard';
 import type { CompanyDetails, InvoiceRenderModel } from './types';
 import type { InvoiceDraftInput } from '@/lib/validation';
 
@@ -47,6 +52,11 @@ export async function getCompanySettings() {
   await connectToDatabase();
   const existing = await CompanySettings.findOne({ singleton: 'company' });
   if (existing) return existing;
+  // In read-only mode, return an unsaved in-memory defaults instance instead
+  // of writing a new document into the database.
+  if (isProductionReadOnlyMode()) {
+    return new CompanySettings({ singleton: 'company' });
+  }
   // First run: seed from the values transcribed off the Word template.
   return CompanySettings.create({ singleton: 'company' });
 }
@@ -166,6 +176,7 @@ async function ensureCounterSeeded(session?: mongoose.ClientSession): Promise<vo
 export async function allocateInvoiceNumber(
   session?: mongoose.ClientSession,
 ): Promise<number> {
+  assertProductionWritesAllowed('invoice:allocate-number');
   await connectToDatabase();
   await ensureCounterSeeded(session);
 
@@ -273,11 +284,52 @@ export function invoiceShowsVat(ruleId: string): boolean {
   return CALCULATION_RULES[ruleId as CalculationRuleId]?.usesVatRate === true;
 }
 
+/**
+ * The rate to put in the editor's VAT box when a saved line is re-opened.
+ *
+ * WHY THIS IS NOT SIMPLY `stored / 100`
+ * ====================================
+ *
+ * `vatRateBasisPoints` is schema-defaulted to 0, so a stored 0 has two
+ * entirely different meanings and the number alone cannot tell them apart.
+ * Both exist in the live data:
+ *
+ *   #1024  rule gross-is-value-plus-line-vat, line 2000  -> rated at 20%
+ *   #1023  rule gross-equals-value,           line 0     -> never rated at all
+ *   #1021  rule gross-equals-value,           field ABSENT
+ *
+ * What separates them is the invoice's own recorded rule, not the line. A line
+ * written while the invoice's rule did not use VAT carries no rate decision:
+ * its 0 is the schema's default, and re-opening it must offer the current
+ * default rather than silently declare the line zero-rated. A line written
+ * under a VAT rule carries a real decision, and a deliberate 0% is as real as
+ * 20% -- that is the case this function exists to protect, because reading it
+ * as "unset" put the default back in the box and let a save add VAT nobody
+ * asked for.
+ *
+ * Only a genuinely missing value falls back. Note that this requires the
+ * invoice to be read with .lean(): a hydrated Mongoose document has already
+ * applied the schema default, which turns an absent field into 0 before this
+ * function can see it.
+ */
+export function editorVatRatePercent(
+  storedBasisPoints: number | null | undefined,
+  recordedRuleId: string | null | undefined,
+  defaultVatRatePercent: string,
+): string {
+  if (!invoiceShowsVat(recordedRuleId ?? '')) return defaultVatRatePercent;
+  if (storedBasisPoints === null || storedBasisPoints === undefined) {
+    return defaultVatRatePercent;
+  }
+  return String(storedBasisPoints / 100);
+}
+
 // --------------------------------------------------------------------------
 // Drafts
 // --------------------------------------------------------------------------
 
 export async function createDraft(user: SessionUser, input: InvoiceDraftInput) {
+  assertProductionWritesAllowed('invoice:create-draft');
   await connectToDatabase();
   const { config, result } = await computeInvoiceFigures(input);
 
@@ -310,6 +362,7 @@ export async function updateDraft(
   invoiceId: string,
   input: InvoiceDraftInput,
 ) {
+  assertProductionWritesAllowed('invoice:update-draft');
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new InvoiceServiceError('Invoice not found.', 404);
@@ -359,6 +412,7 @@ export async function updateDraft(
  * retry once storage is reachable.
  */
 export async function deleteDraft(user: SessionUser, invoiceId: string) {
+  assertProductionWritesAllowed('invoice:delete-draft');
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new InvoiceServiceError('Invoice not found.', 404);
@@ -370,6 +424,7 @@ export async function deleteDraft(user: SessionUser, invoiceId: string) {
     const problems = await purgeInvoicePdf({
       publicId: invoice.pdfStorage?.publicId ?? null,
       gridFsFileId: invoice.pdfFileId,
+      excludeInvoiceId: invoiceId,
     });
     if (problems.length > 0) {
       for (const problem of problems) {
@@ -422,6 +477,7 @@ export async function softDeleteInvoice(
   invoiceId: string,
   reason?: string,
 ) {
+  assertProductionWritesAllowed('invoice:soft-delete');
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new InvoiceServiceError('Invoice not found.', 404);
@@ -495,6 +551,7 @@ export async function softDeleteInvoice(
  * a separate, deliberate act.
  */
 export async function restoreInvoice(user: SessionUser, invoiceId: string) {
+  assertProductionWritesAllowed('invoice:restore');
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new InvoiceServiceError('Invoice not found.', 404);
@@ -553,6 +610,7 @@ export async function finaliseInvoice(
   input: InvoiceDraftInput,
   options: FinaliseOptions,
 ) {
+  assertProductionWritesAllowed('invoice:finalise');
   await connectToDatabase();
 
   const config = await getCalculationConfig();
@@ -642,11 +700,20 @@ export async function finaliseInvoice(
     });
     pdfFileId = stored.gridFsFileId;
 
+    const generatedAt = new Date();
     invoice.set({
       pdfFileId,
-      pdfGeneratedAt: new Date(),
+      pdfGeneratedAt: generatedAt,
       pdfStorage: stored.cloudinary,
       pdfStorageError: stored.cloudinaryError,
+      pdfRevisions: appendPdfRevision(invoice.pdfRevisions ?? [], {
+        revision: 1,
+        gridFsFileId: pdfFileId,
+        cloudinaryPublicId: stored.cloudinary?.publicId ?? null,
+        generatedAt,
+        generatedBy: toObjectIdOrNull(user.id),
+        invoiceId: invoice._id,
+      }),
     });
     await invoice.save({ session: session ?? undefined });
 
@@ -675,7 +742,22 @@ export async function finaliseInvoice(
       await session.abortTransaction().catch(() => undefined);
     } else {
       // Compensate by hand on a standalone server.
-      if (pdfFileId) await deletePdf(pdfFileId);
+      if (pdfFileId) {
+        await deletePdf(pdfFileId, { excludeInvoiceId: String(invoice._id) }).catch(
+          async (cleanupErr) => {
+            await recordAudit({
+              action: 'invoice.pdf-cleanup-failed',
+              user,
+              invoiceId: String(invoice._id),
+              metadata: {
+                problem: `stored file ${String(pdfFileId)}: ${
+                  cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+                }`,
+              },
+            }).catch(() => undefined);
+          },
+        );
+      }
       await Invoice.updateOne(
         { _id: invoice._id },
         {
@@ -686,6 +768,7 @@ export async function finaliseInvoice(
             pdfGeneratedAt: null,
             pdfStorage: null,
             pdfStorageError: null,
+            pdfRevisions: [],
             finalisedAt: null,
             finalisedBy: null,
           },
@@ -718,6 +801,7 @@ export async function finaliseInvoice(
 // --------------------------------------------------------------------------
 
 export async function voidInvoice(user: SessionUser, invoiceId: string, reason: string) {
+  assertProductionWritesAllowed('invoice:void');
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new InvoiceServiceError('Invoice not found.', 404);
@@ -747,6 +831,7 @@ export async function voidInvoice(user: SessionUser, invoiceId: string, reason: 
 
 /** Copy an invoice into a fresh draft. The original is never touched. */
 export async function duplicateInvoice(user: SessionUser, invoiceId: string) {
+  assertProductionWritesAllowed('invoice:duplicate');
   await connectToDatabase();
   const source = await Invoice.findById(invoiceId).lean();
   if (!source) throw new InvoiceServiceError('Invoice not found.', 404);

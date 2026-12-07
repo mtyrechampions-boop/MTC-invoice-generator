@@ -7,17 +7,11 @@ import {
 } from '@/components/ui';
 
 /**
- * Only an in-application dashboard path is accepted as a post-sign-in
- * destination. Anything else -- an absolute URL, a protocol-relative '//host',
- * a path outside /dashboard -- is discarded, so a crafted link cannot use the
- * sign-in page as an open redirect.
+ * The ?next= guard. It lives in its own module so that it can be tested on its
+ * own: it is the one piece of this form whose failure mode is a security bug
+ * rather than a broken screen, and it cannot be reached through the component.
  */
-function safeNext(value: string | null): string {
-  if (!value) return '/dashboard';
-  if (!value.startsWith('/dashboard')) return '/dashboard';
-  if (value.startsWith('//')) return '/dashboard';
-  return value;
-}
+import { safeNextPath } from '@/lib/safe-next';
 
 export function LoginForm() {
   const router = useRouter();
@@ -48,7 +42,7 @@ export function LoginForm() {
       router.replace(
         data.user?.mustChangePassword
           ? '/dashboard/settings/password'
-          : safeNext(params.get('next')),
+          : safeNextPath(params.get('next')),
       );
       router.refresh();
     } catch {

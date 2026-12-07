@@ -286,6 +286,9 @@ describe('download access control', () => {
 
 describe('regenerating a PDF', () => {
   it('is superadmin-only, bumps the revision, and keeps the previous file', async () => {
+    // Governed by invoice:pdf-regenerate, a permission of its own rather than a
+    // borrowed invoice:void. Only a superadmin holds it, which is what the two
+    // halves of this test check from the outside.
     await confirmCalculationRule();
 
     const employee = await createTestUser({ role: 'employee', email: 'e@example.com' });
@@ -314,6 +317,48 @@ describe('regenerating a PDF', () => {
 
     const after = await Invoice.findById(id).lean();
     expect(String(after!.pdfFileId)).not.toBe(firstFileId);
+
+    /**
+     * REGENERATION REPLACES THE DOCUMENT AND NOTHING ELSE
+     * ==================================================
+     *
+     * This is the assertion that makes the operation safe to offer at all. The
+     * invoice is a financial record that a customer has already been given;
+     * re-rendering its PDF must not become a back door that quietly restates
+     * the figures, moves the number, or re-reads today's calculation settings
+     * into an invoice issued under yesterday's.
+     *
+     * Every field below is compared against what it was BEFORE the regeneration,
+     * so the test cannot drift into asserting whatever the code happens to
+     * produce.
+     */
+    expect(after!.status).toBe(first!.status);
+    expect(after!.invoiceNumber).toBe(first!.invoiceNumber);
+    expect(after!.totalValuePence).toBe(first!.totalValuePence);
+    expect(after!.totalVatPence).toBe(first!.totalVatPence);
+    expect(after!.totalAmountPence).toBe(first!.totalAmountPence);
+    expect(after!.amountPaidPence).toBe(first!.amountPaidPence);
+    expect(after!.balanceDuePence).toBe(first!.balanceDuePence);
+    expect(after!.finalisedAt?.getTime()).toBe(first!.finalisedAt?.getTime());
+
+    // The calculation snapshot, which is what keeps an old invoice rendering the
+    // way it was issued.
+    expect(after!.calculationRuleId).toBe(first!.calculationRuleId);
+    expect(after!.calculationVatRateBasisPoints).toBe(first!.calculationVatRateBasisPoints);
+    expect(after!.calculationVersion).toBe(first!.calculationVersion);
+
+    // Line by line, not just the totals.
+    expect(after!.items).toHaveLength(first!.items.length);
+    for (const [index, line] of after!.items.entries()) {
+      const was = first!.items[index]!;
+      expect(line.partNumber, `line ${index}`).toBe(was.partNumber);
+      expect(line.quantity, `line ${index}`).toBe(was.quantity);
+      expect(line.pricePence, `line ${index}`).toBe(was.pricePence);
+      expect(line.valuePence, `line ${index}`).toBe(was.valuePence);
+      expect(line.vatRateBasisPoints, `line ${index}`).toBe(was.vatRateBasisPoints);
+      expect(line.vatPence, `line ${index}`).toBe(was.vatPence);
+      expect(line.grossPence, `line ${index}`).toBe(was.grossPence);
+    }
 
     // The document that may already have been sent to the customer is retained.
     const revisions = await listPdfsForInvoice(id);

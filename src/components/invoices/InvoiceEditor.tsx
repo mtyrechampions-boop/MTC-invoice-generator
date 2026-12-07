@@ -1,14 +1,16 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Plus, Trash2, ChevronUp, ChevronDown, Save, Eye, CheckCircle2, Pencil, AlertTriangle,
+  Plus, Trash2, ChevronUp, ChevronDown, Save, Eye, CheckCircle2, Pencil, AlertTriangle, ArrowLeft,
 } from 'lucide-react';
 import {
   Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Textarea,
   Label, FieldError, Alert, Dialog, Badge, Select,
 } from '@/components/ui';
+import { buttonVariants } from '@/components/ui/variants';
 import { InvoicePreview } from './InvoicePreview';
 import { formatGBP } from '@/lib/money';
 import type { CompanyDetails, InvoiceRenderModel } from '@/features/invoice/types';
@@ -52,6 +54,8 @@ export interface EditorInitial {
    */
   vatRatesPercent: string[];
   defaultVatRatePercent: string;
+  /** Safe internal path to navigate back to on Save & Return (e.g. /dashboard/history). */
+  returnTo?: string;
 }
 
 interface Totals {
@@ -156,6 +160,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const [mode, setMode] = React.useState<'edit' | 'preview'>('edit');
   const [saving, setSaving] = React.useState(false);
   const [finalising, setFinalising] = React.useState(false);
+  const submitLockRef = React.useRef(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [allowOverpayment, setAllowOverpayment] = React.useState(false);
   const [dirty, setDirty] = React.useState(false);
@@ -299,8 +304,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
 
   // --- Persistence --------------------------------------------------------
 
-  async function saveDraft(): Promise<string | null> {
-    setSaving(true);
+  async function persistDraft(refresh = true): Promise<string | null> {
     setBanner(null);
     setFields({});
     try {
@@ -321,24 +325,42 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       setDirty(false);
       setBanner({ tone: 'success', text: 'Draft saved.' });
       if (!invoiceId) window.history.replaceState(null, '', `/dashboard/invoices/${id}/edit`);
-      router.refresh();
+      if (refresh) router.refresh();
       return id;
     } catch {
       setBanner({ tone: 'danger', text: 'Could not reach the server.' });
       return null;
+    }
+  }
+
+  async function saveDraft(options?: { returnAfterSave?: boolean }): Promise<string | null> {
+    if (submitLockRef.current) return null;
+    submitLockRef.current = true;
+    setSaving(true);
+    try {
+      const returnAfterSave = Boolean(options?.returnAfterSave);
+      const id = await persistDraft(!returnAfterSave);
+      if (id && returnAfterSave) {
+        const destination = initial.returnTo ?? `/dashboard/invoices/${id}`;
+        router.push(destination);
+      }
+      return id;
     } finally {
       setSaving(false);
+      submitLockRef.current = false;
     }
   }
 
   async function finalise() {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setFinalising(true);
     setBanner(null);
     setFields({});
     try {
       // Always persist first, so the invoice that gets issued is exactly the
       // one on screen -- never a stale copy from an earlier save.
-      const id = await saveDraft();
+      const id = await persistDraft(false);
       if (!id) return;
 
       const res = await fetch(`/api/invoices/${id}/finalise`, {
@@ -355,11 +377,11 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       }
       setDirty(false);
       router.push(`/dashboard/invoices/${id}?finalised=1`);
-      router.refresh();
     } catch {
       setBanner({ tone: 'danger', text: 'Could not reach the server.' });
     } finally {
       setFinalising(false);
+      submitLockRef.current = false;
     }
   }
 
@@ -470,18 +492,37 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
             heading: it changes what you are looking at, not the invoice. The
             two actions that change the invoice are in the bar at the foot of
             the page, where they stay reachable on a long one. */}
-        <Button
-          variant={mode === 'preview' ? 'default' : 'outline'}
-          onClick={() => setMode(mode === 'preview' ? 'edit' : 'preview')}
-        >
-          {mode === 'preview' ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          {mode === 'preview' ? 'Back to editor' : 'Preview Invoice'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {invoiceId ? (
+            <Link
+              href={initial.returnTo ?? `/dashboard/invoices/${invoiceId}`}
+              className={buttonVariants({ variant: 'outline' })}
+            >
+              <ArrowLeft className="h-4 w-4" />
+              {initial.returnTo === '/dashboard/history' ? 'Back to History' : 'View Invoice'}
+            </Link>
+          ) : null}
+          <Button
+            variant={mode === 'preview' ? 'default' : 'outline'}
+            onClick={() => setMode(mode === 'preview' ? 'edit' : 'preview')}
+          >
+            {mode === 'preview' ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {mode === 'preview' ? 'Back to editor' : 'Preview Invoice'}
+          </Button>
+        </div>
       </div>
 
       {banner ? (
         <Alert tone={banner.tone} className="mb-4">
-          {banner.text}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{banner.text}</span>
+            {banner.tone === 'success' && invoiceId ? (
+              <div className="flex items-center gap-3 text-xs font-medium underline underline-offset-4">
+                <Link href="/dashboard/history">Return to Invoice History</Link>
+                <Link href={`/dashboard/invoices/${invoiceId}`}>View Draft Details</Link>
+              </div>
+            ) : null}
+          </div>
         </Alert>
       ) : null}
       {calcError ? (
@@ -1117,13 +1158,25 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={saveDraft} loading={saving}>
+            <Button
+              variant="outline"
+              onClick={() => saveDraft()}
+              loading={saving}
+              disabled={finalising}
+            >
               <Save className="h-4 w-4" />
               Save as Draft
             </Button>
             <Button
+              variant="outline"
+              onClick={() => saveDraft({ returnAfterSave: true })}
+              disabled={saving || finalising}
+            >
+              Save & Return
+            </Button>
+            <Button
               onClick={() => setConfirmOpen(true)}
-              disabled={!canFinalise}
+              disabled={!canFinalise || saving || finalising}
               title={canFinalise ? undefined : blockers.join(' ')}
             >
               <CheckCircle2 className="h-4 w-4" />

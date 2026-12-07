@@ -159,7 +159,7 @@ describe('the vehicle box', () => {
 });
 
 describe('the items table', () => {
-  it('prints the seven template columns, in the template wording', async () => {
+  it('prints the six VAT template columns without the Value column', async () => {
     const html = await renderInvoiceHtml(vatModel());
     expect(TABLE.columns.map((c) => c.label)).toEqual([
       'Part Number',
@@ -167,12 +167,86 @@ describe('the items table', () => {
       'Quantity',
       'Price',
       'Vat Rate',
-      'Value',
       'Gross',
     ]);
     for (const column of TABLE.columns) {
       expect(html, column.label).toContain(column.label);
     }
+    expect(html).not.toContain('<span>Value</span>');
+    const totalColsWidth = TABLE.columns.reduce((sum, c) => sum + c.width, 0);
+    expect(totalColsWidth).toBeCloseTo(TABLE.width, 2);
+  });
+
+  it('renders the sample VAT invoice with correct Gross and totals without a Value column', async () => {
+    const model = vatModel({
+      items: [
+        {
+          partNumber: 'NT-01',
+          description: 'New Tyres',
+          quantity: '1',
+          pricePence: 16_314,
+          valuePence: 16_314,
+          vatRateBasisPoints: 2000,
+          vatPence: 3_263,
+          grossPence: 19_577,
+        },
+        {
+          partNumber: 'CO-01',
+          description: 'Call Out Charges',
+          quantity: '1',
+          pricePence: 9_500,
+          valuePence: 9_500,
+          vatRateBasisPoints: 2000,
+          vatPence: 1_900,
+          grossPence: 11_400,
+        },
+      ],
+      totalValuePence: 25_814,
+      totalVatPence: 5_163,
+      totalAmountPence: 30_977,
+      amountPaidPence: 8_000,
+      balanceDuePence: 22_977,
+    });
+    const html = await renderInvoiceHtml(model);
+    expect(html).not.toContain('<span>Value</span>');
+    expect(html).toContain('New Tyres');
+    expect(html).toContain('163.14');
+    expect(html).toContain('195.77');
+    expect(html).toContain('Call Out Charges');
+    expect(html).toContain('95.00');
+    expect(html).toContain('114.00');
+    expect(html).toContain('20.00%');
+    expect(html).toContain('£309.77');
+    expect(html).toContain('£80.00');
+    expect(html).toContain('£229.77');
+  });
+
+  it('handles long descriptions and multi-page pagination cleanly', async () => {
+    const longDesc =
+      'Michelin Pilot Sport 5 245/40R18 XL Mobile Fitting Balanced and Valve Replacement Included';
+    const items = Array.from({ length: 18 }, (_, i) => ({
+      partNumber: `PART-${i + 1}`,
+      description: i === 0 ? longDesc : `Standard tyre service line ${i + 1}`,
+      quantity: '1',
+      pricePence: 10_000,
+      valuePence: 10_000,
+      vatRateBasisPoints: 2000,
+      vatPence: 2_000,
+      grossPence: 12_000,
+    }));
+    const html = await renderInvoiceHtml(
+      vatModel({
+        items,
+        totalValuePence: 180_000,
+        totalVatPence: 36_000,
+        totalAmountPence: 216_000,
+        amountPaidPence: 0,
+        balanceDuePence: 216_000,
+      }),
+    );
+    expect(html).toContain(longDesc);
+    expect(html).toContain('Page 2 of 2');
+    expect(html).not.toContain('<span>Value</span>');
   });
 
   it('prints the rate exactly as the template does, to two decimals', async () => {
@@ -197,6 +271,21 @@ describe('the items table', () => {
     expect(html).not.toContain('Vat Rate');
     expect(html).toContain('AMOUNT PAID');
     expect(html).not.toContain('BALANCE PAID');
+  });
+
+  it('renders the full vehicle model name without ellipsis truncation', async () => {
+    const html = await renderInvoiceHtml(
+      vatModel({
+        vehicle: {
+          registrationNumber: 'JS25MUD',
+          vehicleModel: 'Mini Cooper S Clubman All4',
+          colour: '',
+        },
+      }),
+    );
+    expect(html).toContain('Mini Cooper S Clubman All4');
+    // The VEHICLE MODEL block wraps cleanly instead of clipping with ellipsis.
+    expect(html).toContain('overflow-wrap:break-word');
   });
 
   it('uses the template wording BALANCE PAID on a VAT invoice', async () => {

@@ -1,4 +1,5 @@
 import { requireUser } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { ChangePasswordForm } from '@/components/settings/ChangePasswordForm';
 
 export const dynamic = 'force-dynamic';
@@ -6,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Change password' };
 
 export default async function ChangePasswordPage() {
-  const user = await requireUser();
+  const user = await withPageAuth(() => requireUser());
 
   return (
     <div className="mx-auto max-w-md">

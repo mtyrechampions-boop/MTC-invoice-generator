@@ -63,10 +63,11 @@ interface TableLayout {
  * Chosen from the invoice's own `showsVat`, which comes from the calculation
  * rule RECORDED on it -- not from today's settings. That is what keeps an
  * invoice re-rendering as the document that was actually issued: #1022 was
- * issued under the no-VAT rule, so it renders through the six-column grid with
- * a plain header and an "AMOUNT PAID" row, for ever. Anything issued under the
- * VAT rule renders through the seven-column grid of the 3 December template,
- * with the navy header and "BALANCE PAID".
+ * issued under the no-VAT rule, so it renders through the legacy six-column grid
+ * with a plain header and an "AMOUNT PAID" row, for ever. Anything issued under
+ * the VAT rule renders through the six-column VAT grid (Part Number,
+ * Description, Quantity, Price, Vat Rate, Gross), with the navy header and
+ * "BALANCE PAID".
  */
 function tableLayout(showsVat: boolean): TableLayout {
   const columns = showsVat ? TABLE.columns : TABLE.legacyColumns;
@@ -317,19 +318,30 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
       top={legacy ? RIGHT_COLUMN.legacyVehicleBoxTop : RIGHT_COLUMN.vehicleBoxTop}
       height={legacy ? RIGHT_COLUMN.legacyVehicleBoxHeight : RIGHT_COLUMN.vehicleBoxHeight}
     >
-      {rows.map(([label, value], i) => (
-        <TextBlock
-          key={label}
-          left={RIGHT_COLUMN.boxPaddingX}
-          inkTop={RIGHT_COLUMN.vehicleFirstLineInkTop + i * RIGHT_COLUMN.linePitch}
-          fontSize={RIGHT_COLUMN.labelFontSize}
-          right={RIGHT_COLUMN.boxPaddingX}
-          nowrap
-          style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
-        >
-          <Labelled label={label} value={value} />
-        </TextBlock>
-      ))}
+      {rows.map(([label, value], i) => {
+        const allowWrap = !legacy && label === 'VEHICLE MODEL:';
+        const fontSize =
+          allowWrap && value.length > 38
+            ? RIGHT_COLUMN.labelFontSize - 1
+            : RIGHT_COLUMN.labelFontSize;
+        return (
+          <TextBlock
+            key={label}
+            left={RIGHT_COLUMN.boxPaddingX}
+            inkTop={RIGHT_COLUMN.vehicleFirstLineInkTop + i * RIGHT_COLUMN.linePitch}
+            fontSize={fontSize}
+            right={RIGHT_COLUMN.boxPaddingX}
+            nowrap={!allowWrap}
+            style={
+              allowWrap
+                ? { lineHeight: 1.2, overflowWrap: 'break-word' }
+                : { overflow: 'hidden', textOverflow: 'ellipsis' }
+            }
+          >
+            <Labelled label={label} value={value} />
+          </TextBlock>
+        );
+      })}
     </RuledBox>
   );
 }

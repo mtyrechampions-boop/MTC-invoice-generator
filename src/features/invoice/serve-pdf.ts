@@ -5,6 +5,7 @@ import { objectId } from '@/lib/validation';
 import { requirePermission } from '@/lib/permissions';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
+import { getPdfFileInfo } from '@/lib/gridfs';
 import { readInvoicePdf } from './pdf-storage';
 import { recordAudit } from '@/lib/audit';
 import { pdfFilename } from '@/lib/utils';
@@ -28,19 +29,60 @@ import { pdfFilename } from '@/lib/utils';
 
 export type Disposition = 'attachment' | 'inline';
 
+export function parseRevisionQueryParam(url: string): number | undefined {
+  const raw = new URL(url).searchParams.get('revision');
+  if (raw === null || raw.trim() === '') return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return -1;
+  }
+  return parsed;
+}
+
 export async function serveStoredInvoicePdf(
   invoiceId: string,
   disposition: Disposition,
+  requestedRevision?: number,
 ): Promise<NextResponse> {
   const user = await requirePermission('invoice:download');
   objectId.parse(invoiceId);
+  if (requestedRevision !== undefined && (!Number.isInteger(requestedRevision) || requestedRevision < 1)) {
+    return fail('PDF revision must be a positive whole number.', 422);
+  }
 
   await connectToDatabase();
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) return fail('Invoice not found.', 404);
 
-  const publicId = invoice.pdfStorage?.publicId ?? null;
-  if (!publicId && !invoice.pdfFileId) {
+  let publicId: string | null = invoice.pdfStorage?.publicId ?? null;
+  let gridFsFileId: unknown = invoice.pdfFileId;
+  let servedRevision: number | undefined = requestedRevision;
+
+  if (requestedRevision !== undefined) {
+    const tracked = (invoice.pdfRevisions ?? []).find((r) => r.revision === requestedRevision);
+    if (tracked) {
+      gridFsFileId = tracked.gridFsFileId;
+      publicId = tracked.cloudinaryPublicId ?? null;
+    } else if (invoice.pdfFileId) {
+      const info = await getPdfFileInfo(invoice.pdfFileId);
+      const currentRev = Number((info?.metadata as { revision?: number } | undefined)?.revision ?? 1);
+      if (currentRev === requestedRevision) {
+        gridFsFileId = invoice.pdfFileId;
+        publicId = invoice.pdfStorage?.publicId ?? null;
+      } else {
+        return fail(`PDF revision ${requestedRevision} was not found for this invoice.`, 404);
+      }
+    } else {
+      return fail(`PDF revision ${requestedRevision} was not found for this invoice.`, 404);
+    }
+  } else {
+    const trackedCurrent =
+      invoice.pdfFileId &&
+      (invoice.pdfRevisions ?? []).find((r) => String(r.gridFsFileId) === String(invoice.pdfFileId));
+    if (trackedCurrent) servedRevision = trackedCurrent.revision;
+  }
+
+  if (!publicId && !gridFsFileId) {
     return fail(
       invoice.status === 'draft'
         ? 'This invoice is still a draft, so no PDF has been issued yet.'
@@ -52,7 +94,7 @@ export async function serveStoredInvoicePdf(
   let pdf: Buffer;
   let from: 'cloudinary' | 'gridfs';
   try {
-    ({ pdf, from } = await readInvoicePdf({ publicId, gridFsFileId: invoice.pdfFileId }));
+    ({ pdf, from } = await readInvoicePdf({ publicId, gridFsFileId }));
   } catch {
     // Both stores were asked and neither produced the file. The invoice itself
     // is intact, so this is a storage fault, not a missing invoice.
@@ -69,13 +111,22 @@ export async function serveStoredInvoicePdf(
     return fail('The stored file is not a valid PDF, so it was not served.', 502);
   }
 
-  const filename = pdfFilename(invoice.invoiceNumber ?? 0);
+  const baseFilename = pdfFilename(invoice.invoiceNumber ?? 0);
+  const filename =
+    requestedRevision !== undefined
+      ? baseFilename.replace(/\.pdf$/i, `-r${requestedRevision}.pdf`)
+      : baseFilename;
 
   await recordAudit({
     action: 'invoice.pdf-download',
     user,
     invoiceId,
-    metadata: { invoiceNumber: invoice.invoiceNumber, servedFrom: from, disposition },
+    metadata: {
+      invoiceNumber: invoice.invoiceNumber,
+      servedFrom: from,
+      disposition,
+      ...(servedRevision !== undefined ? { revision: servedRevision } : {}),
+    },
   });
 
   return new NextResponse(new Uint8Array(pdf), {

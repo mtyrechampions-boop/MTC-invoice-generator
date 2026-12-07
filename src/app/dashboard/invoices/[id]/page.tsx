@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Pencil, Download, Eye } from 'lucide-react';
-import { requireUser, userHas, canEditDraft } from '@/lib/permissions';
+import {
+  requirePermission, userHas, canEditDraft, canReadInvoice,
+} from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
 import { AuditLog } from '@/models/AuditLog';
@@ -73,7 +76,17 @@ export default async function InvoiceDetailsPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ finalised?: string }>;
 }) {
-  const user = await requireUser();
+  /**
+   * The same two checks the API makes, in the same order and through the same
+   * functions: the permission to read an invoice at all, then whether this
+   * viewer may read this one. The page is not allowed to be more permissive
+   * than the endpoint behind it.
+   *
+   * A refusal is notFound() rather than a message, so the page discloses
+   * nothing about an invoice the viewer may not see -- not its customer, not
+   * its total, not even that the id exists.
+   */
+  const user = await withPageAuth(() => requirePermission('invoice:read-own'));
   const { id } = await params;
   const { finalised } = await searchParams;
   if (!objectId.safeParse(id).success) notFound();
@@ -81,6 +94,7 @@ export default async function InvoiceDetailsPage({
   await connectToDatabase();
   const invoice = await Invoice.findById(id);
   if (!invoice) notFound();
+  if (!canReadInvoice(user, String(invoice.createdBy))) notFound();
 
   const model = await invoiceToRenderModel(invoice);
 

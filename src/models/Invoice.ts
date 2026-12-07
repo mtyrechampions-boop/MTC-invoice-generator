@@ -150,6 +150,38 @@ const invoiceSchema = new Schema(
     },
 
     /**
+     * Append-only audit of every PDF revision generated or regenerated for this
+     * invoice, retaining GridFS and Cloudinary references for historical traceability.
+     */
+    pdfRevisions: {
+      type: [
+        new Schema(
+          {
+            revision: { type: Number, required: true, min: 1 },
+            gridFsFileId: { type: Schema.Types.ObjectId, required: true },
+            cloudinaryPublicId: { type: String, default: null },
+            generatedAt: { type: Date, required: true },
+            generatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+            invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+      validate: {
+        validator(revisions: Array<{ revision: number }>) {
+          const seen = new Set<number>();
+          for (const r of revisions) {
+            if (seen.has(r.revision)) return false;
+            seen.add(r.revision);
+          }
+          return true;
+        },
+        message: 'Duplicate PDF revision numbers are not permitted on a single invoice.',
+      },
+    },
+
+    /**
      * Why the primary store does not hold this invoice, when it does not.
      * Kept so an administrator can see which invoices need pushing up after an
      * outage, rather than having to infer it from a null.
@@ -205,6 +237,7 @@ invoiceSchema.index({ invoiceDate: -1 }, { name: 'invoice_date' });
 invoiceSchema.index({ createdAt: -1 }, { name: 'created_at' });
 invoiceSchema.index({ status: 1, invoiceDate: -1 }, { name: 'status_date' });
 invoiceSchema.index({ createdBy: 1, status: 1 }, { name: 'creator_status' });
+invoiceSchema.index({ 'pdfRevisions.gridFsFileId': 1 }, { name: 'pdf_revision_file' });
 invoiceSchema.index(
   { searchCustomerName: 'text', searchRegistration: 'text' },
   { name: 'text_search', weights: { searchCustomerName: 2, searchRegistration: 3 } },

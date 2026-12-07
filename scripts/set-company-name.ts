@@ -55,6 +55,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  const dryRun = arg('dry-run') !== undefined || process.argv.includes('--dry-run');
+  const { assertMaintenanceScriptAllowed } = await import('../src/lib/write-guard');
+  assertMaintenanceScriptAllowed('set-company-name', dryRun);
+
   const { connectToDatabase, disconnectFromDatabase } = await import('@/lib/db');
   await connectToDatabase();
 

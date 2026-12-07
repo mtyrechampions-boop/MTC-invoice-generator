@@ -2,6 +2,7 @@ import 'server-only';
 import type { FilterQuery } from 'mongoose';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice, type InvoiceDoc } from '@/models/Invoice';
+import { roleHas } from '@/lib/permissions';
 import { User } from '@/models/User';
 import type { InvoiceListRow } from './types';
 import type { z } from 'zod';
@@ -119,6 +120,52 @@ function canDeleteRow(
 }
 
 /**
+ * May this viewer open this invoice in the editor?
+ *
+ * Deliberately the same three conditions the editor route enforces, in the same
+ * order, so the pencil and the page cannot disagree:
+ *
+ *   - the role holds `invoice:update-draft`;
+ *   - the invoice is still a draft, because a finalised one is immutable and
+ *     the editor redirects straight back out;
+ *   - an employee created it, or the viewer is a superadmin -- a draft is
+ *     somebody's working document, and a second person saving over it loses
+ *     their work with nothing to restore from.
+ *
+ * It decides what to DRAW. The refusal itself stays on the server, in
+ * `canEditDraft` and the PUT guard: a row that arrives with `canEdit` forged
+ * true gains nothing, because nothing downstream trusts it.
+ */
+function canEditRow(
+  status: string,
+  createdBy: string,
+  viewer?: { id: string; role: 'superadmin' | 'employee' },
+): boolean {
+  if (!viewer) return false;
+  if (!roleHas(viewer.role, 'invoice:update-draft')) return false;
+  if (status !== 'draft') return false;
+  return viewer.role === 'superadmin' || viewer.id === createdBy;
+}
+
+/**
+ * Correct / Reissue is offered on finalised (non-void, non-deleted) invoices
+ * only when the viewer holds the permissions to both void the issued invoice
+ * and create its replacement draft.
+ */
+function canCorrectRow(
+  status: string,
+  viewer?: { id: string; role: 'superadmin' | 'employee' },
+): boolean {
+  if (!viewer) return false;
+  if (status !== 'finalised') return false;
+  return (
+    roleHas(viewer.role, 'invoice:void') &&
+    roleHas(viewer.role, 'invoice:duplicate') &&
+    roleHas(viewer.role, 'invoice:create')
+  );
+}
+
+/**
  * Turn a validated sort key into a Mongo sort document.
  *
  * Each sort ends with a tie-breaker so paging is stable: without one, two
@@ -194,6 +241,8 @@ export async function listInvoices(
       createdById: String(d.createdBy),
       updatedAtISO: new Date((d.updatedAt ?? d.createdAt) as unknown as Date).toISOString(),
       canDelete: canDeleteRow(d.status as string, String(d.createdBy), viewer),
+      canEdit: canEditRow(d.status as string, String(d.createdBy), viewer),
+      canCorrect: canCorrectRow(d.status as string, viewer),
     })),
     total,
     page: query.page,

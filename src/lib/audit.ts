@@ -2,6 +2,7 @@ import 'server-only';
 import { connectToDatabase } from '@/lib/db';
 import { AuditLog, type AuditAction } from '@/models/AuditLog';
 import { clientIp, hashIp, type SessionUser } from '@/lib/auth';
+import { isProductionReadOnlyMode } from '@/lib/write-guard';
 
 export interface AuditEntry {
   action: AuditAction;
@@ -17,6 +18,7 @@ export interface AuditEntry {
  * write must not be able to roll back or block the business action it describes.
  */
 export async function recordAudit(entry: AuditEntry): Promise<void> {
+  if (isProductionReadOnlyMode()) return;
   try {
     await connectToDatabase();
     await AuditLog.create({

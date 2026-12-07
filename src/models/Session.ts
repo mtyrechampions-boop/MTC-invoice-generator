@@ -41,3 +41,13 @@ export type SessionDoc = InferSchemaType<typeof sessionSchema> & {
 
 export const Session: Model<SessionDoc> =
   (models.Session as Model<SessionDoc>) ?? model<SessionDoc>('Session', sessionSchema);
+
+/**
+ * Isolated local-development session collection (`sessions_local`) inside the
+ * same database. Keeps local sign-in, rotation, and logout completely separate
+ * from live production `sessions`.
+ */
+const localSessionSchema = sessionSchema.clone();
+export const LocalSession: Model<SessionDoc> =
+  (models.LocalSession as Model<SessionDoc>) ??
+  model<SessionDoc>('LocalSession', localSessionSchema, 'sessions_local');

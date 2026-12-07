@@ -23,9 +23,12 @@ import { InitialSetup, INITIAL_SETUP_LATCH } from '@/models/InitialSetup';
  */
 export async function isRegistrationOpen(): Promise<boolean> {
   await connectToDatabase();
-  const [latched, userCount] = await Promise.all([
+  const [latched, hasUser] = await Promise.all([
     InitialSetup.exists({ latch: INITIAL_SETUP_LATCH }),
-    User.estimatedDocumentCount(),
+    // Use exists() rather than estimatedDocumentCount(): WiredTiger collection
+    // metadata can report a stale non-zero count after deletions or restarts
+    // even when zero user documents exist.
+    User.exists({}),
   ]);
-  return !latched && userCount === 0;
+  return !latched && !hasUser;
 }

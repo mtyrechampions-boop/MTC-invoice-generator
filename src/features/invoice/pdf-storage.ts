@@ -258,6 +258,7 @@ export async function readInvoicePdf(source: {
 export async function purgeInvoicePdf(source: {
   publicId?: string | null;
   gridFsFileId?: unknown;
+  excludeInvoiceId?: string;
 }): Promise<string[]> {
   const problems: string[] = [];
 
@@ -272,7 +273,9 @@ export async function purgeInvoicePdf(source: {
   }
   if (source.gridFsFileId) {
     try {
-      await deletePdf(source.gridFsFileId as never);
+      await deletePdf(source.gridFsFileId as never, {
+        excludeInvoiceId: source.excludeInvoiceId,
+      });
     } catch (err) {
       problems.push(
         `stored file ${String(source.gridFsFileId)}: ${err instanceof Error ? err.message : String(err)}`,

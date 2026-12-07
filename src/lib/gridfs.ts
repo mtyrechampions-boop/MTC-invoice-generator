@@ -2,6 +2,7 @@ import 'server-only';
 import mongoose from 'mongoose';
 import { Readable } from 'node:stream';
 import { connectToDatabase } from '@/lib/db';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 
 /**
  * The driver is taken from `mongoose.mongo` rather than imported from `mongodb`
@@ -54,6 +55,7 @@ export async function storePdf(
   data: Buffer,
   metadata: PdfFileMetadata,
 ): Promise<ObjectId> {
+  assertProductionWritesAllowed('gridfs:store-pdf');
   const gfs = await bucket();
   return new Promise<ObjectId>((resolve, reject) => {
     const upload = gfs.openUploadStream(filename, {
@@ -92,15 +94,203 @@ export async function listPdfsForInvoice(invoiceId: string): Promise<GridFSFile[
   return gfs.find({ 'metadata.invoiceId': invoiceId }).sort({ uploadDate: -1 }).toArray();
 }
 
+export type GridFsDeleteOutcome =
+  | { status: 'deleted'; orphanedChunksRemoved: number }
+  | { status: 'already-missing' }
+  | { status: 'orphaned-chunks-cleaned'; orphanedChunksRemoved: number }
+  | { status: 'skipped-shared-reference'; referencingInvoiceId: string };
+
+export type GridFsDeleteErrorCategory =
+  | 'invalid-id'
+  | 'connection-failure'
+  | 'bucket-failure'
+  | 'unexpected-failure';
+
+export class GridFsDeletionError extends Error {
+  readonly category: GridFsDeleteErrorCategory;
+
+  constructor(category: GridFsDeleteErrorCategory, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'GridFsDeletionError';
+    this.category = category;
+  }
+}
+
+function isFileNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === 'ENOENT') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /file\s*not\s*found/i.test(msg);
+}
+
+function isConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = err instanceof Error ? err.name : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /Mongo(Network|ServerSelection|NotConnected|Topology|WaitQueue)/i.test(name) ||
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|connection|topology|not connected|no database handle|socket/i.test(
+      msg,
+    )
+  );
+}
+
+function parseValidObjectId(fileId: ObjectId | string): ObjectId {
+  if (typeof fileId === 'string') {
+    const trimmed = fileId.trim();
+    if (!ObjectId.isValid(trimmed)) {
+      throw new GridFsDeletionError('invalid-id', `Invalid GridFS file ID: ${fileId}`);
+    }
+    const oid = new ObjectId(trimmed);
+    if (oid.toHexString() !== trimmed.toLowerCase()) {
+      throw new GridFsDeletionError('invalid-id', `Invalid GridFS file ID: ${fileId}`);
+    }
+    return oid;
+  }
+  const hex = String(fileId);
+  if (!ObjectId.isValid(hex)) {
+    throw new GridFsDeletionError('invalid-id', `Invalid GridFS file ID: ${hex}`);
+  }
+  return new ObjectId(hex);
+}
+
+function classifyGridFsError(err: unknown, context: string): GridFsDeletionError {
+  if (err instanceof GridFsDeletionError) return err;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (isConnectionError(err)) {
+    return new GridFsDeletionError('connection-failure', `${context}: ${msg}`, { cause: err });
+  }
+  if (err && typeof err === 'object' && /Mongo/i.test((err as Error).name ?? '')) {
+    return new GridFsDeletionError('bucket-failure', `${context}: ${msg}`, { cause: err });
+  }
+  return new GridFsDeletionError('unexpected-failure', `${context}: ${msg}`, { cause: err });
+}
+
 /**
- * Delete a stored PDF.
+ * Safely delete a stored GridFS PDF and verify no orphaned chunks remain.
  *
- * Only ever used to clean up after a failed finalisation, so that a PDF cannot be
- * orphaned in GridFS without a matching invoice record. Issued PDFs are retained
- * permanently -- a correction is made by voiding and reissuing, never by deleting.
+ * Distinguishes:
+ *   - successful deletion
+ *   - file already missing (idempotent)
+ *   - metadata missing while orphaned chunks exist (removes only exact matching chunks)
+ *   - skipped deletion if another invoice still references the file ID
+ *   - connection, bucket, invalid-id, and unexpected failures (propagated, never swallowed)
  */
-export async function deletePdf(fileId: ObjectId | string): Promise<void> {
-  const gfs = await bucket();
-  const id = typeof fileId === 'string' ? new ObjectId(fileId) : fileId;
-  await gfs.delete(id).catch(() => undefined);
+export async function deletePdf(
+  fileId: ObjectId | string,
+  options?: { excludeInvoiceId?: string },
+): Promise<GridFsDeleteOutcome> {
+  assertProductionWritesAllowed('gridfs:delete-pdf');
+  const id = parseValidObjectId(fileId);
+
+  let conn: typeof mongoose;
+  try {
+    conn = await connectToDatabase();
+  } catch (err) {
+    throw classifyGridFsError(err, 'MongoDB connection failed during GridFS PDF deletion');
+  }
+
+  const db = conn.connection.db;
+  if (!db) {
+    throw new GridFsDeletionError(
+      'connection-failure',
+      'MongoDB connection has no database handle.',
+    );
+  }
+
+  const excludeId =
+    options?.excludeInvoiceId && ObjectId.isValid(options.excludeInvoiceId)
+      ? new ObjectId(options.excludeInvoiceId)
+      : null;
+
+  let referencingInvoice: { _id: unknown } | null;
+  try {
+    const refMatch = {
+      $or: [{ pdfFileId: id }, { 'pdfRevisions.gridFsFileId': id }],
+    };
+    referencingInvoice = await db
+      .collection('invoices')
+      .findOne(
+        excludeId ? { ...refMatch, _id: { $ne: excludeId } } : refMatch,
+        { projection: { _id: 1 } },
+      );
+  } catch (err) {
+    throw classifyGridFsError(err, 'Failed to verify invoice references before GridFS deletion');
+  }
+
+  if (referencingInvoice) {
+    console.info(
+      '[mtc-invoice-generator] GridFS cleanup:',
+      JSON.stringify({
+        fileId: id.toHexString(),
+        status: 'skipped-shared-reference',
+        referencingInvoiceId: String(referencingInvoice._id),
+      }),
+    );
+    return {
+      status: 'skipped-shared-reference',
+      referencingInvoiceId: String(referencingInvoice._id),
+    };
+  }
+
+  const gfs = new GridFSBucket(db, { bucketName: PDF_BUCKET });
+  let existingFiles: GridFSFile[];
+  try {
+    existingFiles = await gfs.find({ _id: id }, { limit: 1 }).toArray();
+  } catch (err) {
+    throw classifyGridFsError(err, 'Failed to look up GridFS file metadata');
+  }
+
+  if (existingFiles.length > 0) {
+    try {
+      await gfs.delete(id);
+      console.info(
+        '[mtc-invoice-generator] GridFS cleanup:',
+        JSON.stringify({ fileId: id.toHexString(), status: 'deleted', orphanedChunksRemoved: 0 }),
+      );
+      return { status: 'deleted', orphanedChunksRemoved: 0 };
+    } catch (err) {
+      if (!isFileNotFoundError(err)) {
+        const classified = classifyGridFsError(err, 'GridFS bucket deletion failed');
+        console.error(
+          '[mtc-invoice-generator] GridFS cleanup failed:',
+          JSON.stringify({ fileId: id.toHexString(), category: classified.category }),
+        );
+        throw classified;
+      }
+      // Concurrent delete race removed metadata before gfs.delete completed; check for orphaned chunks below.
+    }
+  }
+
+  const chunksCol = db.collection(`${PDF_BUCKET}.chunks`);
+  try {
+    const chunkCount = await chunksCol.countDocuments({ files_id: id });
+    if (chunkCount === 0) {
+      console.info(
+        '[mtc-invoice-generator] GridFS cleanup:',
+        JSON.stringify({ fileId: id.toHexString(), status: 'already-missing' }),
+      );
+      return { status: 'already-missing' };
+    }
+
+    const deleteResult = await chunksCol.deleteMany({ files_id: id });
+    const removed = deleteResult.deletedCount ?? chunkCount;
+    console.info(
+      '[mtc-invoice-generator] GridFS cleanup:',
+      JSON.stringify({
+        fileId: id.toHexString(),
+        status: 'orphaned-chunks-cleaned',
+        orphanedChunksRemoved: removed,
+      }),
+    );
+    return { status: 'orphaned-chunks-cleaned', orphanedChunksRemoved: removed };
+  } catch (err) {
+    const classified = classifyGridFsError(err, 'Failed to clean up orphaned GridFS chunks');
+    console.error(
+      '[mtc-invoice-generator] GridFS cleanup failed:',
+      JSON.stringify({ fileId: id.toHexString(), category: classified.category }),
+    );
+    throw classified;
+  }
 }

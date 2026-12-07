@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation';
 import { requirePermission, canEditDraft } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
 import {
@@ -8,6 +9,7 @@ import {
   getCalculationConfig,
   getVatOptions,
   peekNextInvoiceNumber,
+  editorVatRatePercent,
 } from '@/features/invoice/service';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { InvoiceEditor, type EditorItem } from '@/components/invoices/InvoiceEditor';
@@ -22,15 +24,28 @@ export const metadata = { title: 'Edit draft invoice' };
 
 export default async function EditInvoicePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ returnTo?: string }>;
 }) {
-  const user = await requirePermission('invoice:update-draft');
+  const user = await withPageAuth(() => requirePermission('invoice:update-draft'));
   const { id } = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const returnTo =
+    resolvedSearchParams?.returnTo === 'history'
+      ? '/dashboard/history'
+      : `/dashboard/invoices/${id}`;
   if (!objectId.safeParse(id).success) notFound();
 
   await connectToDatabase();
-  const invoice = await Invoice.findById(id);
+  /**
+   * .lean(), deliberately: a hydrated document applies the schema's default of
+   * 0 to a line that never stored a VAT rate, which would hide the difference
+   * between "no rate was ever recorded" and "zero-rated on purpose". Nothing
+   * on this page needs a live document.
+   */
+  const invoice = await Invoice.findById(id).lean();
   if (!invoice) notFound();
 
   // A finalised invoice is immutable: send the user to the read-only view
@@ -64,17 +79,16 @@ export default async function EditInvoicePage({
     /**
      * The rate this line was SAVED with, not today's default.
      *
-     * A draft part-filled last week keeps the rates it was given; re-opening it
-     * must not quietly re-rate the lines because an administrator has since
-     * changed the default. A line saved before VAT existed has 0 stored, which
-     * would read as "zero-rated", so it falls back to the default instead --
-     * that draft was never rated at all. Drafts saved WITH a rate, including a
-     * deliberate 0%, keep it.
+     * A draft part-filled last week keeps the rates it was given, including a
+     * deliberate 0%; only a line that never recorded a rate takes the current
+     * default. editorVatRatePercent holds that rule and explains how the two
+     * are told apart.
      */
-    vatRatePercent:
-      item.vatRateBasisPoints && item.vatRateBasisPoints > 0
-        ? String(item.vatRateBasisPoints / 100)
-        : vat.defaultVatRatePercent,
+    vatRatePercent: editorVatRatePercent(
+      item.vatRateBasisPoints,
+      invoice.calculationRuleId,
+      vat.defaultVatRatePercent,
+    ),
   }));
 
   return (
@@ -101,6 +115,7 @@ export default async function EditInvoicePage({
         company: toCompanyDetails(settings),
         rule: CALCULATION_RULES[calc.ruleId],
         ruleConfirmed: calc.ruleConfirmed,
+        returnTo,
       }}
     />
   );

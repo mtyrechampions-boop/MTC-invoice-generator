@@ -122,6 +122,21 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 npm run dev
 ```
 
+That starts a throwaway MongoDB in memory and runs the development server
+against it. Nothing reaches Atlas, no credential is involved, and the database
+is discarded when you stop the server with Ctrl+C. It is empty on every start,
+so the first run goes through `/register` to create the first administrator —
+the same first-run flow the deployment used once.
+
+If port 3000 is taken the server does **not** quietly move to another port: it
+stops and names the process holding it, because a stale server at
+`localhost:3000` is far more confusing than a refusal.
+
+To run against a configured database instead — your own development database,
+never the deployment's — use `npm run dev:configured`. That is the plain
+`next dev`, and it must satisfy the check described under **Local development**
+in `.env.example` before it will connect.
+
 On the first connection the console prints a banner. No connection string and no
 credential ever appears in it, and it is printed once per process, not per request:
 
@@ -129,7 +144,7 @@ credential ever appears in it, and it is printed once per process, not per reque
 ========================================
 MTC INVOICE GENERATOR
 MongoDB Status: CONNECTED
-Database: mtc_invoice_generator
+Database: mtc_invoice_generator_dev
 ========================================
 ```
 

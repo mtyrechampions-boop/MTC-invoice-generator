@@ -60,7 +60,7 @@ export default async function LoginPage({
           </Alert>
         ) : null}
 
-        {setup === 'complete' ? (
+        {setup === 'complete' && !needsSetup && !dbError ? (
           <Alert tone="info" className="mb-4" title="Initial setup is complete">
             Registration is closed. Ask an administrator to create an account for you.
           </Alert>

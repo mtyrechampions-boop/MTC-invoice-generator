@@ -3,10 +3,24 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import bcrypt from 'bcryptjs';
 import { connectToDatabase } from '@/lib/db';
-import { Session } from '@/models/Session';
+import { Session, LocalSession } from '@/models/Session';
 import { User, type UserRole } from '@/models/User';
 import { LoginAttempt } from '@/models/LoginAttempt';
 import { SESSION_COOKIE } from '@/lib/request-headers';
+import {
+  assertProductionWritesAllowed,
+  isLocalDevTargetingProduction,
+  isProductionReadOnlyMode,
+} from '@/lib/write-guard';
+
+/**
+ * Use an isolated session collection (`sessions_local`) when local
+ * development targets the production database so local sign-ins and logouts
+ * never touch or invalidate live production sessions.
+ */
+function activeSessionModel() {
+  return isLocalDevTargetingProduction() ? LocalSession : Session;
+}
 
 // Re-exported for the many callers that already import it from here; the single
 // definition lives in request-headers.ts so the edge middleware can share it.
@@ -123,19 +137,21 @@ export async function createSession(
   userId: string,
   options?: { rotateFrom?: string | null; reason?: string },
 ): Promise<void> {
+  assertProductionWritesAllowed('auth:create-session');
   await connectToDatabase();
+  const SessionModel = activeSessionModel();
   const token = randomBytes(TOKEN_BYTES).toString('base64url');
   const expiresAt = new Date(Date.now() + sessionTtlMs());
   const now = new Date();
 
   if (options?.rotateFrom) {
-    await Session.updateOne(
+    await SessionModel.updateOne(
       { sessionTokenHash: hashToken(options.rotateFrom), revokedAt: null },
       { $set: { revokedAt: now, revokedReason: options.reason ?? 'rotation' } },
     );
   }
 
-  await Session.create({
+  await SessionModel.create({
     sessionTokenHash: hashToken(token),
     userId,
     expiresAt,
@@ -169,8 +185,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!token) return null;
 
   await connectToDatabase();
+  const SessionModel = activeSessionModel();
   const tokenHash = hashToken(token);
-  const session = await Session.findOne({
+  const session = await SessionModel.findOne({
     sessionTokenHash: tokenHash,
     revokedAt: null,
     expiresAt: { $gt: new Date() },
@@ -185,8 +202,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   // enough for an administrator to see who is active, and avoids turning every
   // page view into a database write.
   const stale = Date.now() - new Date(session.lastActivityAt).getTime() > 60_000;
-  if (stale) {
-    await Session.updateOne({ _id: session._id }, { $set: { lastActivityAt: new Date() } });
+  if (stale && !isProductionReadOnlyMode()) {
+    await SessionModel.updateOne({ _id: session._id }, { $set: { lastActivityAt: new Date() } });
   }
 
   return {
@@ -201,9 +218,10 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 export async function destroySession(): Promise<void> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (token) {
+  if (token && !isProductionReadOnlyMode()) {
     await connectToDatabase();
-    await Session.updateOne(
+    const SessionModel = activeSessionModel();
+    await SessionModel.updateOne(
       { sessionTokenHash: hashToken(token) },
       { $set: { revokedAt: new Date(), revokedReason: 'logout' } },
     );
@@ -222,8 +240,10 @@ export async function revokeAllSessionsForUser(
   userId: string,
   reason = 'revoked',
 ): Promise<number> {
+  assertProductionWritesAllowed('auth:revoke-sessions');
   await connectToDatabase();
-  const result = await Session.updateMany(
+  const SessionModel = activeSessionModel();
+  const result = await SessionModel.updateMany(
     { userId, revokedAt: null },
     { $set: { revokedAt: new Date(), revokedReason: reason } },
   );
@@ -233,7 +253,8 @@ export async function revokeAllSessionsForUser(
 /** Live sessions for a user, newest first -- shown on the user detail panel. */
 export async function activeSessionsForUser(userId: string) {
   await connectToDatabase();
-  return Session.find({ userId, revokedAt: null, expiresAt: { $gt: new Date() } })
+  const SessionModel = activeSessionModel();
+  return SessionModel.find({ userId, revokedAt: null, expiresAt: { $gt: new Date() } })
     .sort({ lastActivityAt: -1 })
     .select('createdAt lastActivityAt expiresAt userAgent')
     .lean();
@@ -253,15 +274,35 @@ export interface RateLimitResult {
   remaining: number;
 }
 
+/**
+ * One counter per (scope, value) pair, hashed with the server secret so the
+ * collection holds no e-mail addresses, user ids or IP addresses in the clear.
+ *
+ * The scope is part of the hashed input, which is what keeps separate limits
+ * separate: a key in the 'password-change-user' scope can never collide with one
+ * in the 'email' scope for the same person, so failures at one endpoint cannot
+ * lock them out of another.
+ */
 function rateKey(scope: string, value: string): string {
   return createHash('sha256').update(`${requireSecret()}:${scope}:${value.toLowerCase()}`).digest('hex');
 }
 
-/** Check (without consuming) whether a login may be attempted. */
-export async function checkLoginRateLimit(email: string, ip: string): Promise<RateLimitResult> {
+/**
+ * The three operations every rate limit needs, over a set of keys.
+ *
+ * Shared rather than duplicated per endpoint: one lockout window, one counting
+ * rule, one place where the threshold is applied. A second endpoint gets a
+ * limit by naming its keys, not by growing a second mechanism that could drift
+ * out of step with this one.
+ *
+ * None of them swallows a database error. A failure to READ the counters must
+ * reach the caller, because a rate limit that cannot be consulted has to fail
+ * closed -- treating an unreadable counter as "no attempts yet" would turn a
+ * transient storage fault into an unlimited guessing window.
+ */
+async function checkRateLimit(keys: string[]): Promise<RateLimitResult> {
   await connectToDatabase();
   const now = new Date();
-  const keys = [rateKey('email', email), rateKey('ip', ip || 'unknown')];
   const records = await LoginAttempt.find({ key: { $in: keys } }).lean();
 
   let worstRetry = 0;
@@ -275,12 +316,13 @@ export async function checkLoginRateLimit(email: string, ip: string): Promise<Ra
   return { allowed: worstRetry === 0, retryAfterSeconds: worstRetry, remaining };
 }
 
-export async function recordFailedLogin(email: string, ip: string): Promise<void> {
+async function recordRateLimitFailure(keys: string[]): Promise<void> {
+  assertProductionWritesAllowed('auth:rate-limit-write');
   await connectToDatabase();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + RATE_LIMIT_WINDOW_MS);
 
-  for (const key of [rateKey('email', email), rateKey('ip', ip || 'unknown')]) {
+  for (const key of keys) {
     const doc = await LoginAttempt.findOneAndUpdate(
       { key },
       {
@@ -299,10 +341,72 @@ export async function recordFailedLogin(email: string, ip: string): Promise<void
   }
 }
 
-export async function clearLoginRateLimit(email: string, ip: string): Promise<void> {
+async function clearRateLimit(keys: string[]): Promise<void> {
+  assertProductionWritesAllowed('auth:rate-limit-clear');
+  if (keys.length === 0) return;
   await connectToDatabase();
-  await LoginAttempt.deleteMany({
-    key: { $in: [rateKey('email', email), rateKey('ip', ip || 'unknown')] },
-  });
+  await LoginAttempt.deleteMany({ key: { $in: keys } });
+}
+
+// ---------------------------------------------------------------- sign-in
+/**
+ * Sign-in is limited by e-mail address AND by IP, so neither a single account
+ * under attack from many hosts nor a single host working through many accounts
+ * gets an unlimited run.
+ */
+function loginKeys(email: string, ip: string): string[] {
+  return [rateKey('email', email), rateKey('ip', ip || 'unknown')];
+}
+
+/** Check (without consuming) whether a login may be attempted. */
+export async function checkLoginRateLimit(email: string, ip: string): Promise<RateLimitResult> {
+  return checkRateLimit(loginKeys(email, ip));
+}
+
+export async function recordFailedLogin(email: string, ip: string): Promise<void> {
+  await recordRateLimitFailure(loginKeys(email, ip));
+}
+
+export async function clearLoginRateLimit(email: string, ip: string): Promise<void> {
+  await clearRateLimit(loginKeys(email, ip));
+}
+
+// ------------------------------------------------- changing one's own password
+/**
+ * PROVING THE CURRENT PASSWORD
+ * ============================
+ *
+ * The change-password endpoint verifies a password, so it can be guessed at, and
+ * it needs its own ceiling. Three decisions worth recording:
+ *
+ * 1. The key is the USER ID, not the e-mail or the IP. An attacker holding a
+ *    stolen session cannot move the counter by changing address, which is the
+ *    bypass an IP-only limit would leave open.
+ *
+ * 2. There is deliberately no IP key here. Behind one office connection every
+ *    employee shares an address -- and with no proxy header at all they share
+ *    the 'unknown' fallback -- so an IP counter would let one person's typos
+ *    lock out a colleague who is changing their own password. The requirement
+ *    this satisfies is per-user protection; an IP layer was weighed and left
+ *    out because on this deployment it would cost more than it buys.
+ *
+ * 3. The scope string differs from sign-in's, so the two counters are separate
+ *    documents. Failing to recall your current password cannot lock you out of
+ *    signing in, and vice versa.
+ */
+function passwordChangeKeys(userId: string): string[] {
+  return [rateKey('password-change-user', userId)];
+}
+
+export async function checkPasswordChangeRateLimit(userId: string): Promise<RateLimitResult> {
+  return checkRateLimit(passwordChangeKeys(userId));
+}
+
+export async function recordFailedPasswordChange(userId: string): Promise<void> {
+  await recordRateLimitFailure(passwordChangeKeys(userId));
+}
+
+export async function clearPasswordChangeRateLimit(userId: string): Promise<void> {
+  await clearRateLimit(passwordChangeKeys(userId));
 }
 

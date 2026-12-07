@@ -1,4 +1,5 @@
 import { requirePermission } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import {
   getCompanySettings,
   toCompanyDetails,
@@ -15,7 +16,7 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Create invoice' };
 
 export default async function NewInvoicePage() {
-  await requirePermission('invoice:create');
+  await withPageAuth(() => requirePermission('invoice:create'));
 
   const [settings, calc, nextNumber, vat] = await Promise.all([
     getCompanySettings(),

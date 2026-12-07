@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { requirePermission } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import { listInvoices } from '@/features/invoice/queries';
 import { invoiceQuerySchema } from '@/lib/validation';
 import { connectToDatabase } from '@/lib/db';
@@ -30,7 +31,7 @@ export default async function HistoryPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await requirePermission('invoice:read-own');
+  const user = await withPageAuth(() => requirePermission('invoice:read-own'));
   const raw = await searchParams;
 
   // Flatten repeated params and validate: an invalid value falls back to the

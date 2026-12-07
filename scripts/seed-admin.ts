@@ -59,6 +59,9 @@ function loadEnvFile(file: string): void {
   }
 }
 
+if ((process.env.NODE_ENV ?? 'development') === 'development') {
+  loadEnvFile('.env.development.local');
+}
 loadEnvFile('.env.local');
 loadEnvFile('.env');
 
@@ -70,6 +73,9 @@ async function main(): Promise<void> {
   const { InitialSetup, INITIAL_SETUP_LATCH } = await import('../src/models/InitialSetup');
   const { hashPassword, validatePasswordStrength } = await import('../src/lib/auth');
   const { recordAudit } = await import('../src/lib/audit');
+  const { assertMaintenanceScriptAllowed } = await import('../src/lib/write-guard');
+
+  assertMaintenanceScriptAllowed('seed-admin');
 
   const email = arg('email')?.trim().toLowerCase();
   const name = arg('name')?.trim();
@@ -125,7 +131,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const userCount = await User.estimatedDocumentCount();
+  const userCount = await User.countDocuments({});
   if (userCount > 0) {
     fatal(
       `This installation already has ${userCount} account(s).\n\n` +

@@ -6,6 +6,7 @@ import { User, type UserDoc } from '@/models/User';
 import { Session } from '@/models/Session';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 import type { FilterQuery } from 'mongoose';
 
 export const runtime = 'nodejs';
@@ -86,6 +87,7 @@ export const GET = route(async (request) => {
  */
 export const POST = route(async (request) => {
   const actor = await requirePermission('user:manage');
+  assertProductionWritesAllowed('user:create');
   const body = await parseBody(request, createUserSchema);
 
   const weak = validatePasswordStrength(body.password);

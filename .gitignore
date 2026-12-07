@@ -28,6 +28,7 @@ credentials.json
 
 # Local data: database dumps, backups, generated invoice PDFs. None of this
 # belongs in a public repository -- it is customer data.
+.local-mongodb/
 *.bson
 *.dump
 *.sqlite

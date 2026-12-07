@@ -645,7 +645,7 @@ describe('when storage fails', () => {
 
     const before = new Set(cloud.assets.keys());
     const save = vi
-      .spyOn(Invoice.prototype, 'save')
+      .spyOn(Invoice, 'findOneAndUpdate')
       .mockRejectedValueOnce(new Error('simulated database failure'));
 
     const res = await regeneratePdf(jsonRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
@@ -671,7 +671,7 @@ describe('when storage fails', () => {
 
     cloud.state.failDestroy = true;
     const save = vi
-      .spyOn(Invoice.prototype, 'save')
+      .spyOn(Invoice, 'findOneAndUpdate')
       .mockRejectedValueOnce(new Error('simulated database failure'));
     await regeneratePdf(jsonRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
     save.mockRestore();

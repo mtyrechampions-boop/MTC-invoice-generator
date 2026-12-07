@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { Download, Eye, Copy, Ban, RefreshCw, Trash2, RotateCcw } from 'lucide-react';
+import { Download, Eye, Copy, Ban, RefreshCw, Trash2, RotateCcw, FilePenLine } from 'lucide-react';
 import { Button, Dialog, Textarea, Label, FieldError, Alert } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
 
@@ -37,6 +37,7 @@ export function InvoiceActions({
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [voidOpen, setVoidOpen] = React.useState(false);
+  const [correctOpen, setCorrectOpen] = React.useState(false);
   const [deleteDraftOpen, setDeleteDraftOpen] = React.useState(false);
   const [deleteInvoiceOpen, setDeleteInvoiceOpen] = React.useState(false);
   const [reason, setReason] = React.useState('');
@@ -93,6 +94,37 @@ export function InvoiceActions({
       () => {
         setVoidOpen(false);
         router.refresh();
+      },
+    );
+  }
+
+  async function doCorrectReissue() {
+    if (reason.trim().length === 0) {
+      setReasonError('A reason is required — it is recorded against the voided invoice.');
+      return;
+    }
+    setReasonError(null);
+    await call(
+      'correct',
+      `/api/invoices/${invoiceId}/void`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      },
+      async () => {
+        const res = await fetch(`/api/invoices/${invoiceId}/duplicate`, { method: 'POST' });
+        const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+        if (res.ok && data.id) {
+          setCorrectOpen(false);
+          router.push(`/dashboard/invoices/${data.id}/edit?returnTo=history`);
+        } else {
+          router.refresh();
+          setError(
+            data.error ??
+              'The original invoice was voided, but a replacement draft could not be created.',
+          );
+        }
       },
     );
   }
@@ -164,6 +196,17 @@ export function InvoiceActions({
               <RefreshCw className="h-4 w-4" />
               Regenerate PDF
             </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setReasonError(null);
+                setReason('');
+                setCorrectOpen(true);
+              }}
+            >
+              <FilePenLine className="h-4 w-4" />
+              Correct / Reissue
+            </Button>
             <Button variant="destructive" onClick={() => setVoidOpen(true)}>
               <Ban className="h-4 w-4" />
               Void invoice
@@ -216,6 +259,40 @@ export function InvoiceActions({
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="For example: raised against the wrong vehicle, replaced by invoice #1042."
+          aria-invalid={Boolean(reasonError)}
+        />
+        <FieldError>{reasonError}</FieldError>
+      </Dialog>
+
+      <Dialog
+        open={correctOpen}
+        onClose={() => {
+          if (busy !== 'correct') setCorrectOpen(false);
+        }}
+        title={`Correct / Reissue invoice ${label}?`}
+        description="Finalised invoices cannot be overwritten. Continuing will void this invoice (keeping its record, number and original PDF intact) and open a new editable replacement draft so you can issue an updated invoice and PDF."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setCorrectOpen(false)}
+              disabled={busy === 'correct'}
+            >
+              Cancel
+            </Button>
+            <Button onClick={doCorrectReissue} loading={busy === 'correct'}>
+              Void & Edit Replacement
+            </Button>
+          </>
+        }
+      >
+        <Label htmlFor="detailCorrectReason">Reason for correction</Label>
+        <Textarea
+          id="detailCorrectReason"
+          rows={3}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="For example: updated vehicle registration or line item pricing."
           aria-invalid={Boolean(reasonError)}
         />
         <FieldError>{reasonError}</FieldError>

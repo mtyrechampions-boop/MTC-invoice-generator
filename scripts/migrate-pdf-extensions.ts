@@ -68,6 +68,9 @@ async function main(): Promise<void> {
     return;
   }
 
+  const { assertMaintenanceScriptAllowed } = await import('../src/lib/write-guard');
+  assertMaintenanceScriptAllowed('migrate-pdf-extensions', !confirm);
+
   await connectToDatabase();
 
   const candidates = await Invoice.find({

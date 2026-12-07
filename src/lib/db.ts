@@ -1,4 +1,29 @@
 import mongoose from 'mongoose';
+import {
+  PRODUCTION_DB_NAME,
+  LOCAL_DB_NAME,
+  extractUriDbName,
+  isLoopbackMongoUri,
+  isAtlasMongoUri,
+  validateLocalDevDatabaseConfig,
+  validateAtlasDevDatabaseConfig,
+} from './local-db-guard.mjs';
+import {
+  isLocalDevTargetingProduction,
+  isProductionReadOnlyMode,
+  assertProductionWritesAllowed,
+  assertScopedBulkMutation,
+} from './write-guard';
+
+export {
+  PRODUCTION_DB_NAME,
+  LOCAL_DB_NAME,
+  extractUriDbName,
+  isLoopbackMongoUri,
+  isAtlasMongoUri,
+  validateLocalDevDatabaseConfig,
+  validateAtlasDevDatabaseConfig,
+};
 
 /**
  * MongoDB connection for the MTC Invoice Generator.
@@ -12,7 +37,10 @@ import mongoose from 'mongoose';
  * exhaust the Atlas connection limit within minutes.
  */
 
-const DEFAULT_DB_NAME = 'mtc_invoice_generator';
+const DEFAULT_DB_NAME = PRODUCTION_DB_NAME;
+
+/** Set to "true" to work against the production database on purpose. */
+const OVERRIDE_VAR = 'MTC_ALLOW_PRODUCTION_DB';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -22,13 +50,52 @@ declare global {
         promise: Promise<typeof mongoose> | null;
         announced: boolean;
         listenersBound: boolean;
+        readOnlyPluginBound: boolean;
       }
     | undefined;
 }
 
 const cache =
-  global.__mtcMongoose ?? { conn: null, promise: null, announced: false, listenersBound: false };
+  global.__mtcMongoose ?? {
+    conn: null,
+    promise: null,
+    announced: false,
+    listenersBound: false,
+    readOnlyPluginBound: false,
+  };
 global.__mtcMongoose = cache;
+
+function ensureReadOnlyPlugin(): void {
+  if (cache.readOnlyPluginBound) return;
+  cache.readOnlyPluginBound = true;
+
+  mongoose.plugin((schema) => {
+    schema.pre('save', function () {
+      assertProductionWritesAllowed('mongoose:save');
+    });
+    schema.pre('insertMany', function () {
+      assertProductionWritesAllowed('mongoose:insertMany');
+    });
+    for (const op of [
+      'updateOne',
+      'updateMany',
+      'findOneAndUpdate',
+      'deleteOne',
+      'deleteMany',
+      'findOneAndDelete',
+      'replaceOne',
+    ] as const) {
+      schema.pre(op, function () {
+        if (op === 'deleteMany' || op === 'updateMany') {
+          assertScopedBulkMutation(op, this.getFilter());
+        }
+        assertProductionWritesAllowed(`mongoose:${op}`);
+      });
+    }
+  });
+}
+
+ensureReadOnlyPlugin();
 
 export class DatabaseConfigError extends Error {}
 
@@ -38,8 +105,84 @@ export class DatabaseConfigError extends Error {}
  */
 export class DatabaseUnavailableError extends Error {}
 
+/**
+ * Keep `next dev` off the production database.
+ *
+ * `npm run dev` loads .env.local, which holds the deployment's own connection
+ * details, so the default local setup points a development server -- hot
+ * reload, test invoices, half-finished features -- straight at the live data.
+ * Nothing warns about it, because from the application's point of view it is
+ * simply correctly configured.
+ *
+ * So in development the database must be named deliberately, and must not be
+ * the production one. Two things are refused, both loudly:
+ *
+ *   - no MONGODB_DB_NAME at all, which would fall back to the production name;
+ *   - MONGODB_DB_NAME set to the production database.
+ *
+ * This checks the DATABASE, not the cluster: a development name on the
+ * deployment's own cluster keeps the data apart but still spends that cluster's
+ * connections. `npm run dev` (dev:isolated) is the stronger option -- a throwaway
+ * in-memory MongoDB with no credentials anywhere.
+ *
+ * It applies to development only. A production build and the test suite, which
+ * sets its own database, are untouched.
+ *
+ * No value is printed: the message names variables, never their contents.
+ */
+function assertDevelopmentIsIsolated(
+  dbName: string,
+  namedDeliberately: boolean,
+  uriDbName: string | null,
+): void {
+  if (process.env.NODE_ENV !== 'development') return;
+  if (process.env[OVERRIDE_VAR] === 'true') return;
+
+  const how = [
+    'Either:',
+    '  - run `npm run dev` (`dev:isolated`) against your persistent local MongoDB (`mtc_invoice_generator_local`); or',
+    '  - set MONGODB_DB_NAME in .env.development.local to a development database',
+    `    (for example "${LOCAL_DB_NAME}" or "${PRODUCTION_DB_NAME}_dev"), which overrides .env.local in dev; or`,
+    `  - set ${OVERRIDE_VAR}=true to use the production database on purpose.`,
+  ].join('\n');
+
+  if (!namedDeliberately) {
+    throw new DatabaseConfigError(
+      `MONGODB_DB_NAME is not set, and in development the application will not fall back to the production database "${PRODUCTION_DB_NAME}".\n${how}`,
+    );
+  }
+  if (dbName === PRODUCTION_DB_NAME || uriDbName === PRODUCTION_DB_NAME) {
+    throw new DatabaseConfigError(
+      `Refusing to start a development server against the production database "${PRODUCTION_DB_NAME}".\n${how}`,
+    );
+  }
+}
+
 function readUri(): { uri: string; dbName: string } {
   const uri = process.env.MONGODB_URI?.trim();
+  // MONGODB_DB is accepted as an alias so an older .env.local keeps working.
+  const named = process.env.MONGODB_DB_NAME?.trim() || process.env.MONGODB_DB?.trim();
+
+  if (process.env.MTC_ATLAS_DEV === 'true') {
+    try {
+      return validateAtlasDevDatabaseConfig({
+        uri,
+        dbName: named,
+        expectedHost: process.env.MONGODB_ATLAS_HOST?.trim(),
+      });
+    } catch (err) {
+      throw new DatabaseConfigError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (process.env.MTC_LOCAL_ONLY === 'true') {
+    try {
+      return validateLocalDevDatabaseConfig({ uri, dbName: named });
+    } catch (err) {
+      throw new DatabaseConfigError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   if (!uri) {
     throw new DatabaseConfigError(
       'MONGODB_URI is not set. Copy .env.example to .env.local and set your MongoDB Atlas connection string.',
@@ -48,9 +191,8 @@ function readUri(): { uri: string; dbName: string } {
   if (!/^mongodb(\+srv)?:\/\//.test(uri)) {
     throw new DatabaseConfigError('MONGODB_URI must start with "mongodb://" or "mongodb+srv://".');
   }
-  // MONGODB_DB is accepted as an alias so an older .env.local keeps working.
-  const dbName =
-    process.env.MONGODB_DB_NAME?.trim() || process.env.MONGODB_DB?.trim() || DEFAULT_DB_NAME;
+  const dbName = named || DEFAULT_DB_NAME;
+  assertDevelopmentIsIsolated(dbName, Boolean(named), extractUriDbName(uri));
   return { uri, dbName };
 }
 
@@ -72,6 +214,20 @@ function banner(lines: string[]): string {
 function announceConnected(dbName: string): void {
   if (cache.announced) return;
   cache.announced = true;
+  if (isLocalDevTargetingProduction()) {
+    // eslint-disable-next-line no-console
+    console.log(
+      banner([
+        'Environment: Local Development',
+        'MongoDB Status: CONNECTED',
+        `Database: ${dbName}`,
+        'Database Target: Existing Production Atlas',
+        'Session Isolation: sessions_local',
+        ...(isProductionReadOnlyMode() ? ['Mode: READ-ONLY (MTC_ATLAS_READ_ONLY=true)'] : []),
+      ]),
+    );
+    return;
+  }
   // eslint-disable-next-line no-console
   console.log(banner(['MongoDB Status: CONNECTED', `Database: ${dbName}`]));
 }
@@ -172,7 +328,16 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
       .then(async (m) => {
         // Only announce once the driver has actually confirmed the connection.
         announceConnected(dbName);
-        await ensureIndexes();
+        if (!isProductionReadOnlyMode()) {
+          if (isLocalDevTargetingProduction()) {
+            // Ensure only the isolated local session collection indexes without
+            // running syncIndexes() across shared production collections.
+            const { LocalSession } = await import('@/models/Session');
+            await LocalSession.createIndexes();
+          } else {
+            await ensureIndexes();
+          }
+        }
         return m;
       })
       .catch((err: unknown) => {

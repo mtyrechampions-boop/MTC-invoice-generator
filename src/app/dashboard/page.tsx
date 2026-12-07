@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { FilePlus2 } from 'lucide-react';
 import { requireUser, userHas } from '@/lib/permissions';
+import { withPageAuth } from '@/lib/page-auth';
 import {
   dashboardStats,
   listInvoices,
@@ -33,7 +34,7 @@ function greeting(): string {
 }
 
 export default async function DashboardPage() {
-  const user = await requireUser();
+  const user = await withPageAuth(() => requireUser());
   const canViewActivity = userHas(user, 'invoice:view-audit');
 
   // Read straight from the database rather than calling our own API over HTTP:

@@ -6,6 +6,7 @@ import { InvoiceServiceError } from '@/features/invoice/service';
 import { CalculationError } from '@/features/calculations/engine';
 import { MoneyError } from '@/lib/money';
 import { DatabaseConfigError, DatabaseUnavailableError } from '@/lib/db';
+import { WriteBlockedError } from '@/lib/write-guard';
 import { fieldErrors } from '@/lib/validation';
 
 /**
@@ -44,6 +45,12 @@ export function toErrorResponse(err: unknown): NextResponse {
   }
   if (err instanceof CalculationError || err instanceof MoneyError) {
     return fail(err.message, 400);
+  }
+  if (
+    err instanceof WriteBlockedError ||
+    (err instanceof Error && err.name === 'WriteBlockedError')
+  ) {
+    return fail(err.message, 403);
   }
   if (err instanceof DatabaseUnavailableError) {
     // eslint-disable-next-line no-console

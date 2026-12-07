@@ -8,6 +8,7 @@ import { requirePermission } from '@/lib/permissions';
 import { getCompanySettings } from '@/features/invoice/service';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { recordAudit } from '@/lib/audit';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -56,6 +57,7 @@ const updateSchema = z.object({
 
 export const PUT = route(async (request) => {
   const user = await requirePermission('settings:update');
+  assertProductionWritesAllowed('settings:update');
   const body = await parseBody(request, updateSchema);
   const settings = await getCompanySettings();
 

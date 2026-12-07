@@ -1,6 +1,7 @@
 import 'server-only';
 import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary';
 import { createHash } from 'node:crypto';
+import { assertProductionWritesAllowed } from '@/lib/write-guard';
 
 /**
  * Cloudinary, as the store for issued invoice PDFs.
@@ -168,6 +169,7 @@ export async function uploadInvoicePdf(
   pdf: Buffer,
   context: Record<string, string | number>,
 ): Promise<CloudinaryUpload> {
+  assertProductionWritesAllowed('cloudinary:upload-pdf');
   assertOwnedPublicId(publicId);
 
   const api = client();
@@ -249,6 +251,7 @@ export async function downloadInvoicePdf(publicId: string): Promise<Buffer | nul
 
 /** Delete one of our assets. Returns false when it was already absent. */
 export async function deleteInvoicePdf(publicId: string): Promise<boolean> {
+  assertProductionWritesAllowed('cloudinary:delete-pdf');
   assertOwnedPublicId(publicId);
   const result = await client().uploader.destroy(publicId, {
     resource_type: 'raw',

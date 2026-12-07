@@ -1,5 +1,5 @@
 import { route } from '@/lib/api';
-import { serveStoredInvoicePdf } from '@/features/invoice/serve-pdf';
+import { serveStoredInvoicePdf, parseRevisionQueryParam } from '@/features/invoice/serve-pdf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +19,8 @@ type Ctx = { params: Promise<{ id: string }> };
  * it does. The permission check, the audit entry and the headers all live in
  * serveStoredInvoicePdf, shared with the preview route.
  */
-export const GET = route(async (_request, ctx: Ctx) => {
+export const GET = route(async (request, ctx: Ctx) => {
   const { id } = await ctx.params;
-  return serveStoredInvoicePdf(id, 'attachment');
+  const revision = parseRevisionQueryParam(request.url);
+  return serveStoredInvoicePdf(id, 'attachment', revision);
 });

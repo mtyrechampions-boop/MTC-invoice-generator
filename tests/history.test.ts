@@ -11,6 +11,7 @@ import {
 } from '@/features/invoice/queries';
 import { invoiceQuerySchema } from '@/lib/validation';
 import { resetDatabase, createTestUser, getRequest, readJson } from './helpers';
+import { resetRequestContext } from './stubs/next-headers';
 
 /**
  * The history page reads the database directly, so these tests go through
@@ -441,5 +442,101 @@ describe('sorting', () => {
       expect(Number.isNaN(Date.parse(row.updatedAtISO))).toBe(false);
       expect(Date.parse(row.updatedAtISO)).toBeGreaterThanOrEqual(Date.parse(row.createdAtISO) - 1000);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The dashboard itself: that the page loads at all, and that what it draws is
+// read from the database every time.
+// ---------------------------------------------------------------------------
+
+describe('the dashboard', () => {
+  type Payload = {
+    stats: { totalInvoicedPence: number; totalRecords: number; rangeKey: string };
+    recent: Array<{ id: string; canEdit: boolean; canDelete: boolean; createdById: string }>;
+    activity: unknown[];
+    canViewActivity: boolean;
+    nextInvoiceNumber: number;
+  };
+
+  const load = async () => {
+    const { GET } = await import('@/app/api/dashboard/route');
+    return GET(getRequest('/api/dashboard'));
+  };
+
+  it('loads its page module without throwing', async () => {
+    /**
+     * The cheapest guard against the failure that actually happened: a server
+     * component that threw at module scope -- a named import that no longer
+     * existed -- which reaches the browser as "Internal Server Error" with
+     * nothing wrong in any route or query test. Importing the module runs its
+     * top level and everything it pulls in.
+     */
+    const page = await import('@/app/dashboard/page');
+    expect(typeof page.default).toBe('function');
+  });
+
+  it('answers a signed-in user with every section the page draws', async () => {
+    const res = await load();
+    expect(res.status).toBe(200);
+
+    const body = await readJson<Payload>(res);
+    expect(typeof body.stats.totalInvoicedPence).toBe('number');
+    expect(Array.isArray(body.recent)).toBe(true);
+    expect(body.recent.length).toBeGreaterThan(0);
+    expect(Array.isArray(body.activity)).toBe(true);
+    expect(typeof body.canViewActivity).toBe('boolean');
+    expect(Number.isInteger(body.nextInvoiceNumber)).toBe(true);
+  });
+
+  it('sends the recent rows the same capability flags the history rows carry', async () => {
+    // The dashboard draws the same table component, so a row that arrives
+    // without these would lose its Edit and Delete buttons there -- or, worse,
+    // be drawn with buttons the viewer may not use.
+    const body = await readJson<Payload>(await load());
+
+    for (const row of body.recent) {
+      expect(typeof row.canEdit).toBe('boolean');
+      expect(typeof row.canDelete).toBe('boolean');
+    }
+
+    // Alice is the signed-in employee. Her own draft is editable; Bob's is not,
+    // though she can see it.
+    const hers = body.recent.find((r) => r.createdById === alice && r.canEdit);
+    const his = body.recent.filter((r) => r.createdById === bob);
+    expect(hers).toBeDefined();
+    expect(his.length).toBeGreaterThan(0);
+    expect(his.every((r) => r.canEdit === false)).toBe(true);
+  });
+
+  it('refuses an anonymous visitor instead of rendering the figures', async () => {
+    resetRequestContext();
+    const res = await load();
+    expect(res.status).toBe(401);
+
+    const text = await res.text();
+    expect(text).not.toContain('Acme Haulage');
+    expect(text).not.toContain('Bravo Logistics');
+  });
+
+  it('reads its figures afresh rather than reporting a fixed total', async () => {
+    /**
+     * The standing rule is that no dashboard number is hardcoded. This proves
+     * it the only way that cannot be faked: add an invoice and watch every
+     * figure that should move, move by exactly the right amount.
+     */
+    const before = (await readJson<Payload>(await load())).stats;
+
+    await seed([
+      {
+        number: 1025, status: 'finalised', date: '2026-03-20',
+        customer: 'Foxtrot Freight', registration: 'KL90 MNO',
+        total: 10_000, paid: 0, createdBy: alice,
+      },
+    ]);
+
+    const after = (await readJson<Payload>(await load())).stats;
+    expect(after.totalInvoicedPence).toBe(before.totalInvoicedPence + 10_000);
+    expect(after.totalRecords).toBe(before.totalRecords + 1);
   });
 });
