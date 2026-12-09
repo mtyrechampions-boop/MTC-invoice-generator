@@ -207,7 +207,7 @@ export function Table({ className, ...props }: React.TableHTMLAttributes<HTMLTab
 }
 
 export function THead({ className, ...props }: React.HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead className={cn('border-b border-border bg-muted/50', className)} {...props} />;
+  return <thead className={cn('border-b border-border bg-surface-2', className)} {...props} />;
 }
 
 export function TBody({ className, ...props }: React.HTMLAttributes<HTMLTableSectionElement>) {
@@ -215,7 +215,7 @@ export function TBody({ className, ...props }: React.HTMLAttributes<HTMLTableSec
 }
 
 export function TR({ className, ...props }: React.HTMLAttributes<HTMLTableRowElement>) {
-  return <tr className={cn('transition-colors hover:bg-muted/40', className)} {...props} />;
+  return <tr className={cn('transition-colors hover:bg-hover', className)} {...props} />;
 }
 
 export function TH({ className, ...props }: React.ThHTMLAttributes<HTMLTableCellElement>) {
@@ -271,7 +271,7 @@ export function Dialog({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 sm:items-center">
+    <div className="fixed inset-0 z-50 flex animate-fade-in items-start justify-center overflow-y-auto bg-overlay/60 p-4 backdrop-blur-sm sm:items-center">
       <div
         role="dialog"
         aria-modal="true"
@@ -318,11 +318,16 @@ export function Alert({
   children?: React.ReactNode;
   className?: string;
 }) {
+  /**
+   * Tokens rather than palette literals: an amber-50 panel on a dark page is a
+   * glowing slab, and amber-900 text on it is unreadable once the page is dark.
+   * Each tone is a soft fill, its own ink, and a hairline of the same hue.
+   */
   const tones = {
-    info: 'border-blue-200 bg-blue-50 text-blue-900',
-    warning: 'border-amber-200 bg-amber-50 text-amber-900',
-    danger: 'border-red-200 bg-red-50 text-red-900',
-    success: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    info: 'border-info/30 bg-info-soft text-info-ink',
+    warning: 'border-status-part/30 bg-status-part-soft text-status-part-ink',
+    danger: 'border-status-unpaid/30 bg-status-unpaid-soft text-status-unpaid-ink',
+    success: 'border-status-paid/30 bg-status-paid-soft text-status-paid-ink',
   } as const;
   return (
     <div className={cn('rounded-md border px-4 py-3 text-sm', tones[tone], className)} role="status">
@@ -332,17 +337,43 @@ export function Alert({
   );
 }
 
+/**
+ * "There is nothing here", said in a way that does not look like a failure.
+ *
+ * The icon is optional and deliberately plain -- a circle of the muted surface
+ * with a line icon in it, not an illustration. An illustration would have to be
+ * drawn twice for the two themes and would date faster than the application.
+ *
+ * It never invents content. An empty chart renders this instead of a flat line
+ * at zero, because a flat line reads as "we measured and the answer was zero"
+ * when the truth is "there is nothing to measure".
+ */
 export function EmptyState({
   title,
   description,
   action,
+  icon: Icon,
+  compact = false,
 }: {
   title: string;
   description?: string;
   action?: React.ReactNode;
+  icon?: React.ComponentType<{ className?: string }>;
+  /** Less vertical room, for an empty panel beside a full one. */
+  compact?: boolean;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
+    <div
+      className={cn(
+        'flex flex-col items-center justify-center gap-2 px-6 text-center',
+        compact ? 'py-8' : 'py-14',
+      )}
+    >
+      {Icon ? (
+        <span className="mb-1 flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
+      ) : null}
       <p className="text-sm font-semibold">{title}</p>
       {description ? <p className="max-w-sm text-sm text-muted-foreground">{description}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}

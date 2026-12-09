@@ -8,7 +8,7 @@
     "dev:isolated": "node scripts/dev-isolated.mjs",
     "db:local": "node scripts/local-mongodb.mjs",
     "dev:configured": "next dev",
-    "build": "next build",
+    "build": "node scripts/build-guard.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -22,12 +22,15 @@
     "set:company-name": "tsx --tsconfig tsconfig.scripts.json scripts/set-company-name.ts",
     "verify:responsive": "node scripts/responsive.mjs",
     "screenshots": "node scripts/screenshots.mjs",
+    "verify:dashboard": "node scripts/dashboard-shots.mjs",
     "verify:cloudinary": "tsx --tsconfig tsconfig.scripts.json scripts/verify-cloudinary.ts",
     "audit:cloudinary": "tsx --tsconfig tsconfig.scripts.json scripts/audit-cloudinary-assets.ts",
     "migrate:pdf-extensions": "tsx --tsconfig tsconfig.scripts.json scripts/migrate-pdf-extensions.ts",
     "check:draft": "tsx --tsconfig tsconfig.scripts.json scripts/check-draft-route.ts",
     "reconcile:cloudinary": "tsx --tsconfig tsconfig.scripts.json scripts/reconcile-cloudinary.ts",
-    "verify:css": "node scripts/css-stability.mjs"
+    "verify:css": "node scripts/css-stability.mjs",
+    "verify:layout": "tsx --tsconfig tsconfig.scripts.json scripts/verify-layout.ts",
+    "render:sample": "tsx --tsconfig tsconfig.scripts.json scripts/render-sample.ts"
   },
   "dependencies": {
     "@sparticuz/chromium": "^158.0.0",

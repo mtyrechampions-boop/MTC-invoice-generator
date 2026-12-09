@@ -15,6 +15,7 @@ import {
   WATERMARK,
 } from './template-geometry';
 import { paginateInvoice, type InvoicePage } from './pagination';
+import { fitFontSize, wrappedLines, type TextRun } from './text-metrics';
 import type { InvoiceRenderModel } from './types';
 import { formatAmount, formatGBP } from '@/lib/money';
 import { formatInvoiceDate } from '@/lib/utils';
@@ -39,9 +40,22 @@ import { formatInvoiceDate } from '@/lib/utils';
 
 const pt = (v: number) => `${v}pt`;
 
-/** CSS `top` that puts the cap-height of `fontSize` text at `inkTop`. */
-function boxTop(inkTop: number, fontSize: number, ratio = CAP_TOP_RATIO): number {
-  return inkTop - fontSize * ratio;
+/**
+ * CSS `top` that puts the cap-height of `fontSize` text at `inkTop`.
+ *
+ * `lineHeight` is the block's line box in points. Anything above the font size
+ * is half-leading, split evenly above and below the text, so a wrapping block
+ * set on a 12.5 pt grid at 10 pt type sits 1.25 pt lower than a `line-height: 1`
+ * block would. Subtracting it here is what lets a block wrap and still start its
+ * first line exactly where the measurement says the ink goes.
+ */
+function boxTop(
+  inkTop: number,
+  fontSize: number,
+  ratio = CAP_TOP_RATIO,
+  lineHeight = fontSize,
+): number {
+  return inkTop - (lineHeight - fontSize) / 2 - fontSize * ratio;
 }
 
 const TABLE_BORDER = TABLE.borderWidth;
@@ -102,6 +116,8 @@ function TextBlock({
   align,
   nowrap,
   ratio,
+  lineHeightPt,
+  className,
   style,
   children,
 }: {
@@ -114,19 +130,27 @@ function TextBlock({
   align?: 'left' | 'center' | 'right';
   nowrap?: boolean;
   ratio?: number;
+  /** Line box in points, for a block that may wrap onto more than one line. */
+  lineHeightPt?: number;
+  /**
+   * A structural hook for `npm run verify:layout`, which renders the template
+   * and checks that nothing is clipped or overprinted. It carries no styling.
+   */
+  className?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
 }) {
   return (
     <div
+      className={className}
       style={{
         position: 'absolute',
         left: pt(left),
-        top: pt(boxTop(inkTop, fontSize, ratio)),
+        top: pt(boxTop(inkTop, fontSize, ratio, lineHeightPt)),
         ...(width !== undefined ? { width: pt(width) } : {}),
         ...(right !== undefined ? { right: pt(right) } : {}),
         fontSize: pt(fontSize),
-        lineHeight: 1,
+        lineHeight: lineHeightPt === undefined ? 1 : pt(lineHeightPt),
         fontWeight: bold ? 700 : 400,
         textAlign: align ?? 'left',
         color: COLOURS.ink,
@@ -138,6 +162,78 @@ function TextBlock({
       {children}
     </div>
   );
+}
+
+/**
+ * The letterhead, vehicle and customer labels.
+ *
+ * `modern` is what the current template prints; `legacy` is the wording of the
+ * Word original, kept for an invoice issued under the pre-VAT rule so that
+ * re-rendering it produces the document that was actually sent.
+ *
+ * The abbreviations are gone from the modern set. "ACCOUNT NO. :" -- with its
+ * stray space before the colon -- "VAT NO.", "PHONE NO.", "WEB" and "E-MAIL"
+ * were Word-template shorthand, and an invoice is a document a customer, an
+ * accountant or an inspector reads cold. Title case rather than full capitals
+ * for the same reason, and for a practical one: "REGISTRATION NUMBER: HV22 0ZJ"
+ * is 172 pt of capitals in a box with 164 pt of room, so in capitals the
+ * expanded label could not be printed without wrapping or clipping the plate.
+ * The section headings (INVOICE, DELIVER TO) and the totals rows stay in
+ * capitals, which is what separates a heading from a field.
+ */
+const LABELS = {
+  modern: {
+    companyRegistration: 'Company Registration:',
+    invoiceNumber: 'Invoice Number:',
+    date: 'Date:',
+    accountName: 'Account Name:',
+    sortCode: 'Sort Code:',
+    accountNumber: 'Account Number:',
+    vatNumber: 'VAT Number:',
+    phoneNumber: 'Phone Number:',
+    website: 'Website:',
+    email: 'Email Address:',
+    registrationNumber: 'Registration Number:',
+    vehicleModel: 'Vehicle Model:',
+    colour: 'Colour:',
+    customerName: 'Name:',
+    customerAddress: 'Address:',
+  },
+  legacy: {
+    companyRegistration: 'COMPANY REGISTRATION:',
+    invoiceNumber: 'INVOICE NUMBER:',
+    date: 'DATE:',
+    accountName: 'ACCOUNT NAME:',
+    sortCode: 'SORT CODE:',
+    accountNumber: 'ACCOUNT NO. :',
+    vatNumber: 'VAT NO.:',
+    phoneNumber: 'PHONE NO. :',
+    website: 'WEB:',
+    email: 'E-MAIL:',
+    registrationNumber: 'REGISTRATION NO.:',
+    vehicleModel: 'VEHICLE MODEL:',
+    colour: 'COLOR:',
+    customerName: 'NAME:',
+    customerAddress: 'ADDRESS:',
+  },
+} as const;
+
+/**
+ * Clear space required between the last letterhead line and the items table.
+ *
+ * Measured from the ink: the descenders of a 10 pt line reach about a point
+ * below its own body, so four points of air is what makes the gap read as a
+ * gap rather than as type resting on a rule.
+ */
+const LETTERHEAD_TABLE_GAP = 4;
+
+/** The width text wraps within inside either ruled box, clear of both rules. */
+const BOX_TEXT_WIDTH =
+  RIGHT_COLUMN.width - BOX_BORDER * 2 - RIGHT_COLUMN.boxPaddingX * 2;
+
+/** The runs a "Label: value" line is made of, for measurement. */
+function labelledRuns(label: string, value: string): TextRun[] {
+  return value ? [{ text: label, bold: true }, { text: ` ${value}` }] : [{ text: label, bold: true }];
 }
 
 /** "LABEL: value" with the label bold and the value regular, as in the original. */
@@ -170,13 +266,15 @@ function Watermark({ src }: { src: string }) {
 
 function Letterhead({ model }: { model: InvoiceRenderModel }) {
   const { company } = model;
+  const modern = model.showsVat;
+  const label = modern ? LABELS.modern : LABELS.legacy;
   const primary: Array<[string, string]> = [
-    ['COMPANY REGISTRATION:', company.companyRegistration],
-    ['INVOICE NUMBER:', model.invoiceNumber === null ? '' : `#${model.invoiceNumber}`],
-    ['DATE:', formatInvoiceDate(model.invoiceDateISO)],
-    ['ACCOUNT NAME:', company.accountName],
-    ['SORT CODE:', company.sortCode],
-    ['ACCOUNT NO. :', company.accountNumber],
+    [label.companyRegistration, company.companyRegistration],
+    [label.invoiceNumber, model.invoiceNumber === null ? '' : `#${model.invoiceNumber}`],
+    [label.date, formatInvoiceDate(model.invoiceDateISO)],
+    [label.accountName, company.accountName],
+    [label.sortCode, company.sortCode],
+    [label.accountNumber, company.accountNumber],
     /**
      * VAT NO., from the 3 December template.
      *
@@ -187,13 +285,13 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
      * keeps rendering as the nine-line letterhead it was issued with.
      */
     ...(company.vatNumber
-      ? ([['VAT NO.:', company.vatNumber]] as Array<[string, string]>)
+      ? ([[label.vatNumber, company.vatNumber]] as Array<[string, string]>)
       : []),
   ];
   const secondary: Array<[string, string]> = [
-    ['PHONE NO. :', company.phoneNumber],
-    ['WEB:', company.website],
-    ['E-MAIL:', company.email],
+    [label.phoneNumber, company.phoneNumber],
+    [label.website, company.website],
+    [label.email, company.email],
   ];
 
   /**
@@ -207,6 +305,55 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
     COMPANY_BLOCK.firstLineInkTop +
     (primary.length - 1) * COMPANY_BLOCK.primaryPitch +
     COMPANY_BLOCK.secondaryGap;
+
+  const entries = [...primary, ...secondary];
+
+  /** Every line at the original's two pitches. */
+  const original: Array<[string, string, number]> = [
+    ...primary.map(
+      (entry, i) =>
+        [
+          entry[0],
+          entry[1],
+          COMPANY_BLOCK.firstLineInkTop + i * COMPANY_BLOCK.primaryPitch,
+        ] as [string, string, number],
+    ),
+    ...secondary.map(
+      (entry, i) =>
+        [entry[0], entry[1], secondaryTop + i * COMPANY_BLOCK.secondaryPitch] as [
+          string,
+          string,
+          number,
+        ],
+    ),
+  ];
+
+  /**
+   * The block is re-pitched when the original pitches would not fit.
+   *
+   * At 21.1 / 18.4 pt a ten-line letterhead -- which is what a VAT-registered
+   * business has -- puts its last line's ink top at 349.9, and 10 pt type there
+   * has its descenders inside the items table whose rule is at 358.2. The
+   * e-mail address was printed over the navy header.
+   *
+   * Nine lines still fit, so an invoice from a business with no VAT number is
+   * drawn exactly where the original draws it, under either template. The guard
+   * is applied to the pre-VAT template too rather than only the current one:
+   * an invoice issued under that rule but stored without a company snapshot
+   * falls back to today's settings, VAT number included, and would otherwise
+   * overprint the same two lines when its PDF is regenerated.
+   */
+  const lastOriginalInk = original[original.length - 1]![2];
+  const fits = lastOriginalInk + COMPANY_BLOCK.primaryFontSize + LETTERHEAD_TABLE_GAP <= TABLE.top;
+
+  const lines: Array<[string, string, number]> =
+    !modern && fits
+      ? original
+      : entries.map((entry, i) => [
+          entry[0],
+          entry[1],
+          COMPANY_BLOCK.firstLineInkTop + i * COMPANY_BLOCK.modernPitch,
+        ]);
 
   return (
     <>
@@ -239,27 +386,16 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
         INVOICE
       </TextBlock>
 
-      {primary.map(([label, value], i) => (
+      {lines.map(([lineLabel, value, inkTop]) => (
         <TextBlock
-          key={label}
+          key={lineLabel}
+          className="mtc-letterhead-line"
           left={COMPANY_BLOCK.left}
-          inkTop={COMPANY_BLOCK.firstLineInkTop + i * COMPANY_BLOCK.primaryPitch}
+          inkTop={inkTop}
           fontSize={COMPANY_BLOCK.primaryFontSize}
           nowrap
         >
-          <Labelled label={label} value={value} />
-        </TextBlock>
-      ))}
-
-      {secondary.map(([label, value], i) => (
-        <TextBlock
-          key={label}
-          left={COMPANY_BLOCK.left}
-          inkTop={secondaryTop + i * COMPANY_BLOCK.secondaryPitch}
-          fontSize={COMPANY_BLOCK.secondaryFontSize}
-          nowrap
-        >
-          <Labelled label={label} value={value} />
+          <Labelled label={lineLabel} value={value} />
         </TextBlock>
       ))}
     </>
@@ -277,6 +413,7 @@ function RuledBox({
 }) {
   return (
     <div
+      className="mtc-ruled-box"
       style={{
         position: 'absolute',
         left: pt(RIGHT_COLUMN.left),
@@ -296,6 +433,73 @@ function RuledBox({
   );
 }
 
+/** A "Label: value" line in one of the ruled boxes, before it has been placed. */
+interface BoxRow {
+  label: string;
+  value: string;
+}
+
+interface PlacedRow extends BoxRow {
+  inkTop: number;
+  lines: number;
+}
+
+interface BoxLayout {
+  rows: PlacedRow[];
+  fontSize: number;
+  lineHeight: number;
+  height: number;
+}
+
+/**
+ * Lay a ruled box out around its contents.
+ *
+ * Starts at the template's own type size and steps down only if the box would
+ * otherwise grow past `maxHeight` -- the point at which it would start printing
+ * over whatever is beneath it. So an ordinary invoice is set at 10 pt in a box
+ * of exactly the original height, a long address makes the box taller, and only
+ * a genuinely extreme one makes the type smaller. Leading shrinks with the type,
+ * and so do the gaps between the groups, so a shrunken box stays in proportion.
+ *
+ * At the floor the box is clamped and the last of the text is lost rather than
+ * printed over the table; nothing in `CompanyDetails` or `CustomerDetails` is
+ * long enough to reach it, and the layout check holds that.
+ */
+function layoutRuledBox(
+  rows: BoxRow[],
+  firstInkTop: number,
+  gap: number,
+  minHeight: number,
+  maxHeight: number,
+): BoxLayout {
+  const base = RIGHT_COLUMN.labelFontSize;
+  let fontSize = base;
+
+  for (;;) {
+    const scale = fontSize / base;
+    const lineHeight = fontSize * RIGHT_COLUMN.lineHeightRatio;
+    const scaledGap = gap * scale;
+    const placed: PlacedRow[] = [];
+    let y = firstInkTop;
+    for (const row of rows) {
+      const lines = wrappedLines(labelledRuns(row.label, row.value), fontSize, BOX_TEXT_WIDTH);
+      placed.push({ ...row, inkTop: y, lines });
+      y += lines * lineHeight + scaledGap;
+    }
+    const needed = y - scaledGap + RIGHT_COLUMN.boxPaddingBottom * scale;
+
+    if (needed <= maxHeight || fontSize <= RIGHT_COLUMN.minFontSize) {
+      return {
+        rows: placed,
+        fontSize,
+        lineHeight,
+        height: Math.min(Math.max(minHeight, needed), maxHeight),
+      };
+    }
+    fontSize = Math.round((fontSize - 0.5) * 100) / 100;
+  }
+}
+
 function VehicleBox({ model }: { model: InvoiceRenderModel }) {
   /**
    * COLOR is printed only on an invoice issued under the previous template.
@@ -308,70 +512,154 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
    * three-line box for ever.
    */
   const legacy = !model.showsVat;
-  const rows: Array<[string, string]> = [
-    ['REGISTRATION NO.:', model.vehicle.registrationNumber],
-    ['VEHICLE MODEL:', model.vehicle.vehicleModel],
-    ...(legacy ? ([['COLOR:', model.vehicle.colour]] as Array<[string, string]>) : []),
-  ];
-  return (
-    <RuledBox
-      top={legacy ? RIGHT_COLUMN.legacyVehicleBoxTop : RIGHT_COLUMN.vehicleBoxTop}
-      height={legacy ? RIGHT_COLUMN.legacyVehicleBoxHeight : RIGHT_COLUMN.vehicleBoxHeight}
-    >
-      {rows.map(([label, value], i) => {
-        const allowWrap = !legacy && label === 'VEHICLE MODEL:';
-        const fontSize =
-          allowWrap && value.length > 38
-            ? RIGHT_COLUMN.labelFontSize - 1
-            : RIGHT_COLUMN.labelFontSize;
-        return (
+
+  if (legacy) {
+    const rows: Array<[string, string]> = [
+      [LABELS.legacy.registrationNumber, model.vehicle.registrationNumber],
+      [LABELS.legacy.vehicleModel, model.vehicle.vehicleModel],
+      [LABELS.legacy.colour, model.vehicle.colour],
+    ];
+    return (
+      <RuledBox
+        top={RIGHT_COLUMN.legacyVehicleBoxTop}
+        height={RIGHT_COLUMN.legacyVehicleBoxHeight}
+      >
+        {rows.map(([label, value], i) => (
           <TextBlock
             key={label}
             left={RIGHT_COLUMN.boxPaddingX}
             inkTop={RIGHT_COLUMN.vehicleFirstLineInkTop + i * RIGHT_COLUMN.linePitch}
-            fontSize={fontSize}
+            fontSize={RIGHT_COLUMN.labelFontSize}
             right={RIGHT_COLUMN.boxPaddingX}
-            nowrap={!allowWrap}
-            style={
-              allowWrap
-                ? { lineHeight: 1.2, overflowWrap: 'break-word' }
-                : { overflow: 'hidden', textOverflow: 'ellipsis' }
-            }
+            nowrap
+            style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
           >
             <Labelled label={label} value={value} />
           </TextBlock>
-        );
-      })}
+        ))}
+      </RuledBox>
+    );
+  }
+
+  /**
+   * Both rows are measured and may wrap, and the box takes the height they
+   * need.
+   *
+   * A registration plate and a model name are customer data of no fixed length:
+   * "Mini Cooper S Clubman All4" and "Ford Transit Custom 320 Limited L2H1" are
+   * both real, and the second does not fit on one line at any readable size.
+   * Three lines each is the ceiling before the type starts shrinking, which
+   * together with vehicleBoxMaxBottom keeps the box clear of the DELIVER TO
+   * caption beneath it whatever is typed.
+   */
+  const layout = layoutRuledBox(
+    [
+      { label: LABELS.modern.registrationNumber, value: model.vehicle.registrationNumber },
+      { label: LABELS.modern.vehicleModel, value: model.vehicle.vehicleModel },
+    ],
+    RIGHT_COLUMN.vehicleFirstLineInkTop,
+    RIGHT_COLUMN.vehicleRowGap,
+    RIGHT_COLUMN.vehicleBoxHeight,
+    RIGHT_COLUMN.vehicleBoxMaxBottom - RIGHT_COLUMN.vehicleBoxTop,
+  );
+
+  return (
+    <RuledBox top={RIGHT_COLUMN.vehicleBoxTop} height={layout.height}>
+      {layout.rows.map((row) => (
+        <TextBlock
+          key={row.label}
+          left={RIGHT_COLUMN.boxPaddingX}
+          inkTop={row.inkTop}
+          fontSize={layout.fontSize}
+          right={RIGHT_COLUMN.boxPaddingX}
+          lineHeightPt={layout.lineHeight}
+          style={{ overflowWrap: 'break-word' }}
+        >
+          <Labelled label={row.label} value={row.value} />
+        </TextBlock>
+      ))}
     </RuledBox>
   );
 }
 
 function DeliverToBox({ model }: { model: InvoiceRenderModel }) {
   const legacy = !model.showsVat;
+
+  if (legacy) {
+    return (
+      <RuledBox
+        top={RIGHT_COLUMN.legacyDeliverBoxTop}
+        height={RIGHT_COLUMN.legacyDeliverBoxHeight}
+      >
+        <TextBlock
+          left={RIGHT_COLUMN.boxPaddingX}
+          inkTop={RIGHT_COLUMN.deliverNameInkTop}
+          fontSize={RIGHT_COLUMN.labelFontSize}
+          right={RIGHT_COLUMN.boxPaddingX}
+          nowrap
+          style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+        >
+          <Labelled label={LABELS.legacy.customerName} value={model.customer.name} />
+        </TextBlock>
+        <TextBlock
+          left={RIGHT_COLUMN.boxPaddingX}
+          inkTop={RIGHT_COLUMN.deliverAddressInkTop}
+          fontSize={RIGHT_COLUMN.addressFontSize}
+          right={RIGHT_COLUMN.boxPaddingX}
+          style={{ lineHeight: 1.25, overflow: 'hidden' }}
+        >
+          <span style={{ fontWeight: 700 }}>{LABELS.legacy.customerAddress}</span>{' '}
+          <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{model.customer.address}</span>
+        </TextBlock>
+      </RuledBox>
+    );
+  }
+
+  /**
+   * Name and address are measured, and the box grows to hold both.
+   *
+   * It used to be a fixed 67.5 pt with the name set `nowrap` and ellipsised:
+   * "Lastmile Courier Logistics (Southern) Limited" printed as "Lastmile
+   * Courier Logistic...", and a four-line address ran out through the bottom
+   * rule. Neither is acceptable on the part of the invoice that records who it
+   * was issued to. The name is allowed two lines and the address six, and if a
+   * customer manages to exceed even that the type steps down before the box is
+   * clamped at deliverBoxMaxBottom, which keeps it clear of the items table.
+   */
+  const layout = layoutRuledBox(
+    [
+      { label: LABELS.modern.customerName, value: model.customer.name },
+      { label: LABELS.modern.customerAddress, value: model.customer.address },
+    ],
+    RIGHT_COLUMN.deliverNameInkTop,
+    RIGHT_COLUMN.deliverGroupGap,
+    RIGHT_COLUMN.deliverBoxHeight,
+    RIGHT_COLUMN.deliverBoxMaxBottom - RIGHT_COLUMN.deliverBoxTop,
+  );
+  const [name, address] = layout.rows as [PlacedRow, PlacedRow];
+
   return (
-    <RuledBox
-      top={legacy ? RIGHT_COLUMN.legacyDeliverBoxTop : RIGHT_COLUMN.deliverBoxTop}
-      height={legacy ? RIGHT_COLUMN.legacyDeliverBoxHeight : RIGHT_COLUMN.deliverBoxHeight}
-    >
+    <RuledBox top={RIGHT_COLUMN.deliverBoxTop} height={layout.height}>
       <TextBlock
         left={RIGHT_COLUMN.boxPaddingX}
-        inkTop={RIGHT_COLUMN.deliverNameInkTop}
-        fontSize={RIGHT_COLUMN.labelFontSize}
+        inkTop={name.inkTop}
+        fontSize={layout.fontSize}
         right={RIGHT_COLUMN.boxPaddingX}
-        nowrap
-        style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+        lineHeightPt={layout.lineHeight}
+        style={{ overflowWrap: 'break-word' }}
       >
-        <Labelled label="NAME:" value={model.customer.name} />
+        <Labelled label={name.label} value={name.value} />
       </TextBlock>
       <TextBlock
         left={RIGHT_COLUMN.boxPaddingX}
-        inkTop={RIGHT_COLUMN.deliverAddressInkTop}
-        fontSize={RIGHT_COLUMN.addressFontSize}
+        inkTop={address.inkTop}
+        fontSize={layout.fontSize}
         right={RIGHT_COLUMN.boxPaddingX}
-        style={{ lineHeight: 1.25, overflow: 'hidden' }}
+        lineHeightPt={layout.lineHeight}
+        style={{ overflowWrap: 'break-word' }}
       >
-        <span style={{ fontWeight: 700 }}>ADDRESS:</span>{' '}
-        <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{model.customer.address}</span>
+        <span style={{ fontWeight: 700 }}>{address.label}</span>{' '}
+        <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{address.value}</span>
       </TextBlock>
     </RuledBox>
   );
@@ -398,8 +686,29 @@ function ColumnRules({ height, layout }: { height: number; layout: TableLayout }
   );
 }
 
-function cellText(item: InvoiceRenderModel['items'][number], key: string): string {
+/**
+ * One cell's text.
+ *
+ * `money` is the difference between the two templates. The current one prints
+ * every monetary figure with its pound sign -- an invoice that shows "190.00"
+ * states a number, not a price, and a customer reading it abroad or an
+ * accountant reading it beside a euro invoice has nothing to tell them which.
+ * An invoice issued under the pre-VAT template keeps the bare figures it was
+ * issued with. Quantities and VAT rates never take the symbol: one is a count,
+ * the other a percentage.
+ *
+ * Only the presentation differs. The pence that come in are the pence that are
+ * printed; no figure here is recalculated, rounded or re-derived.
+ */
+function cellText(
+  item: InvoiceRenderModel['items'][number],
+  key: string,
+  itemNumber: number,
+  money: (pence: number) => string,
+): string {
   switch (key) {
+    case 'index':
+      return String(itemNumber);
     case 'partNumber':
       return item.partNumber;
     case 'description':
@@ -407,7 +716,7 @@ function cellText(item: InvoiceRenderModel['items'][number], key: string): strin
     case 'quantity':
       return item.quantity;
     case 'price':
-      return formatAmount(item.pricePence);
+      return money(item.pricePence);
     case 'vatRate':
       /**
        * Printed as the template prints it: "20.00%", two decimals, with the
@@ -417,9 +726,9 @@ function cellText(item: InvoiceRenderModel['items'][number], key: string): strin
        */
       return `${(item.vatRateBasisPoints / 100).toFixed(2)}%`;
     case 'value':
-      return formatAmount(item.valuePence);
+      return money(item.valuePence);
     default:
-      return formatAmount(item.grossPence);
+      return money(item.grossPence);
   }
 }
 
@@ -427,9 +736,12 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
   const top = page.isFirstPage ? TABLE.top : CONTINUATION.tableTop;
   const headerAndItemsHeight = TABLE.headerHeight + page.itemsAreaHeight;
   const layout = tableLayout(model.showsVat);
+  const modern = model.showsVat;
+  const money = modern ? formatGBP : formatAmount;
 
   return (
     <div
+      className="mtc-items-table"
       style={{
         position: 'absolute',
         left: pt(TABLE.left),
@@ -473,6 +785,17 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
                   height: '100%',
                   display: 'flex',
                   alignItems: 'center',
+                  // A heading belongs over its own figures. The original sets
+                  // every heading flush left, which left "Price" and "Gross"
+                  // sitting at the far side of the right-aligned money beneath
+                  // them and made the grid look out of true.
+                  justifyContent:
+                    col.align === 'right'
+                      ? 'flex-end'
+                      : col.align === 'center'
+                        ? 'center'
+                        : 'flex-start',
+                  textAlign: col.align as 'left' | 'center' | 'right',
                   padding: `${TABLE.headerTextOffset}pt ${TABLE.cellPaddingX}pt 0`,
                   boxSizing: 'border-box',
                   fontWeight: 700,
@@ -484,32 +807,60 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
           })}
         </div>
 
-        {/* Item lines. The template's body is one open area with no horizontal
-            rules between lines, so entered items are listed as typed lines --
-            exactly how the Word document was filled in by hand. */}
+        {/* Item lines.
+            On the current template each item is a row of its own: padded above
+            and below, separated from the next by a hairline, and as tall as its
+            tallest cell, so a description that wraps over four lines keeps its
+            part number, quantity, price, rate and gross on the first of them
+            rather than running into the item below. The row heights here are
+            the ones pagination measured, which is what keeps the last row on a
+            page clear of the footer.
+            An invoice issued under the pre-VAT template keeps the original's
+            open area, where items were listed as typed lines with nothing
+            between them. */}
         <div
+          className="mtc-items-area"
           style={{
             position: 'relative',
             height: pt(page.itemsAreaHeight),
-            paddingTop: pt(TABLE.cellPaddingY),
+            paddingTop: pt(modern ? TABLE.itemsAreaPaddingTop : TABLE.cellPaddingY),
             boxSizing: 'border-box',
           }}
         >
           {page.items.map((item, index) => (
-            <div key={index} style={{ display: 'flex' }}>
+            <div
+              key={index}
+              className="mtc-item-row"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                ...(modern
+                  ? {
+                      padding: `${TABLE.rowPaddingY}pt 0`,
+                      borderBottom:
+                        index === page.items.length - 1
+                          ? undefined
+                          : `${TABLE.rowRuleWidth}pt solid ${COLOURS.rowRule}`,
+                      boxSizing: 'border-box',
+                    }
+                  : {}),
+              }}
+            >
               {layout.columns.map((col) => (
                 <div
                   key={col.key}
+                  className="mtc-item-cell"
+                  data-column={col.key}
                   style={{
                     width: pt(col.width),
                     padding: `0 ${TABLE.cellPaddingX}pt`,
                     boxSizing: 'border-box',
-                    textAlign: col.align as 'left' | 'right',
+                    textAlign: col.align as 'left' | 'center' | 'right',
                     overflowWrap: 'break-word',
                     flexShrink: 0,
                   }}
                 >
-                  {cellText(item, col.key)}
+                  {cellText(item, col.key, page.firstItemNumber + index, money)}
                 </div>
               ))}
             </div>
@@ -529,62 +880,83 @@ function ItemsTable({ page, model }: { page: InvoicePage; model: InvoiceRenderMo
               [layout.totalsRows[1]!, model.amountPaidPence],
               [layout.totalsRows[2]!, model.balanceDuePence],
             ] as Array<[string, number]>
-          ).map(([label, amount]) => (
-            <div
-              key={label}
-              style={{
-                position: 'relative',
-                height: pt(TABLE.totalsRowHeight),
-                borderTop: `${TABLE_BORDER}pt solid ${COLOURS.rule}`,
-                boxSizing: 'border-box',
-              }}
-            >
+          ).map(([label, amount], index) => {
+            /**
+             * BALANCE DUE is the figure the customer acts on, and on the
+             * current template it is set apart: navy type on a pale navy tint,
+             * against the plain rows above it. The three rows were otherwise
+             * identical, so the one number that matters had to be found by
+             * reading the labels.
+             *
+             * The amounts are flush right under the Gross column rather than
+             * centred in their cell, so the decimal points of TOTAL AMOUNT,
+             * BALANCE PAID and BALANCE DUE line up with each other and with the
+             * gross figures above them.
+             *
+             * Nothing here recalculates anything: each row prints the pence the
+             * model was given. BALANCE PAID is the amount paid as recorded,
+             * VAT-inclusive already, and no VAT is applied to it.
+             */
+            const emphasised = modern && index === 2;
+            return (
               <div
+                key={label}
                 style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  width: pt(layout.totalsSplitOffset),
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'flex-end',
-                  padding: `0 ${TABLE.cellPaddingX}pt`,
+                  position: 'relative',
+                  height: pt(TABLE.totalsRowHeight),
+                  borderTop: `${TABLE_BORDER}pt solid ${COLOURS.rule}`,
                   boxSizing: 'border-box',
-                  fontWeight: 700,
+                  background: emphasised ? COLOURS.totalsHighlightFill : undefined,
+                  color: emphasised ? COLOURS.tableHeaderFill : undefined,
                 }}
               >
-                <span>{label}</span>
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: pt(layout.totalsSplitOffset),
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-end',
+                    padding: `0 ${TABLE.cellPaddingX}pt`,
+                    boxSizing: 'border-box',
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>{label}</span>
+                </div>
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: pt(layout.totalsSplitOffset),
+                    top: 0,
+                    width: pt(TABLE_BORDER),
+                    height: '100%',
+                    background: COLOURS.rule,
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: pt(layout.totalsSplitOffset),
+                    top: 0,
+                    right: 0,
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: modern ? 'flex-end' : 'center',
+                    padding: `0 ${TABLE.cellPaddingX}pt`,
+                    boxSizing: 'border-box',
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>{formatGBP(amount)}</span>
+                </div>
               </div>
-              <div
-                style={{
-                  position: 'absolute',
-                  left: pt(layout.totalsSplitOffset),
-                  top: 0,
-                  width: pt(TABLE_BORDER),
-                  height: '100%',
-                  background: COLOURS.rule,
-                }}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  left: pt(layout.totalsSplitOffset),
-                  top: 0,
-                  right: 0,
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: `0 ${TABLE.cellPaddingX}pt`,
-                  boxSizing: 'border-box',
-                  fontWeight: 700,
-                }}
-              >
-                <span>{formatGBP(amount)}</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -596,6 +968,7 @@ function Footer({ model }: { model: InvoiceRenderModel }) {
   return (
     <>
       <TextBlock
+        className="mtc-footer-top"
         left={PAGE.marginLeft}
         inkTop={FOOTER.safetyNoticeInkTop}
         fontSize={FOOTER.safetyNoticeFontSize}

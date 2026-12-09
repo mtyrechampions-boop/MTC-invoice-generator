@@ -1234,7 +1234,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         </dl>
 
         {overpaid ? (
-          <label className="mt-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <label className="mt-4 flex items-start gap-2 rounded-md border border-status-part/30 bg-status-part-soft p-3 text-sm text-status-part-ink">
             <input
               type="checkbox"
               checked={allowOverpayment}

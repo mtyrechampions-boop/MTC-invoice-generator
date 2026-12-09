@@ -5,6 +5,7 @@ import { getSessionUser } from '@/lib/auth';
 import { isRegistrationOpen } from '@/lib/registration';
 import { LoginForm } from './LoginForm';
 import { Alert } from '@/components/ui';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,14 @@ export default async function LoginPage({
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
+    <main className="relative flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
+      {/* The theme applies to the sign-in page too, so the control belongs
+          here as well -- otherwise somebody who prefers the dark theme has to
+          sign in through the light one to reach the switch. */}
+      <div className="absolute right-3 top-3 sm:right-4 sm:top-4">
+        <ThemeToggle />
+      </div>
+
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           <Image

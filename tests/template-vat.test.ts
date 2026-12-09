@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { renderInvoiceHtml } from '@/features/invoice/render-html';
 import { TEMPLATE_DEFAULTS } from '@/models/CompanySettings';
-import { COMPANY_BLOCK, RIGHT_COLUMN, TABLE } from '@/features/invoice/template-geometry';
+import { COLOURS, COMPANY_BLOCK, RIGHT_COLUMN, TABLE } from '@/features/invoice/template-geometry';
+import { paginateInvoice } from '@/features/invoice/pagination';
 import type { InvoiceRenderModel } from '@/features/invoice/types';
 
 /**
@@ -56,7 +57,9 @@ function vatModel(overrides?: Partial<InvoiceRenderModel>): InvoiceRenderModel {
 /** Every absolutely-positioned block in the markup, as { top, left, text }. */
 function blocks(html: string): Array<{ top: number; left: number; text: string }> {
   const out: Array<{ top: number; left: number; text: string }> = [];
-  const re = /<div style="position:absolute;left:([\d.-]+)pt;top:([\d.-]+)pt;[^"]*"[^>]*>([\s\S]*?)<\/div>/g;
+  // Some blocks carry a class, which the layout check uses to find them.
+  const re =
+    /<div (?:class="[^"]*" )?style="position:absolute;left:([\d.-]+)pt;top:([\d.-]+)pt;[^"]*"[^>]*>([\s\S]*?)<\/div>/g;
   for (const m of html.matchAll(re)) {
     const text = m[3]!.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').trim();
     out.push({ left: Number(m[1]), top: Number(m[2]), text });
@@ -72,17 +75,19 @@ function labelled(html: string, label: string) {
 describe('the letterhead', () => {
   it('prints all ten lines in the order the template has them', async () => {
     const html = await renderInvoiceHtml(vatModel());
+    // Expanded on the current template: the Word original's "ACCOUNT NO. :",
+    // "VAT NO.", "PHONE NO.", "WEB" and "E-MAIL" are written out in full.
     const order = [
-      'COMPANY REGISTRATION:',
-      'INVOICE NUMBER:',
-      'DATE:',
-      'ACCOUNT NAME:',
-      'SORT CODE:',
-      'ACCOUNT NO. :',
-      'VAT NO.:',
-      'PHONE NO. :',
-      'WEB:',
-      'E-MAIL:',
+      'Company Registration:',
+      'Invoice Number:',
+      'Date:',
+      'Account Name:',
+      'Sort Code:',
+      'Account Number:',
+      'VAT Number:',
+      'Phone Number:',
+      'Website:',
+      'Email Address:',
     ];
     const tops = order.map((label) => {
       const block = labelled(html, label);
@@ -92,6 +97,13 @@ describe('the letterhead', () => {
     // Strictly increasing: each line is below the one before it.
     for (let i = 1; i < tops.length; i += 1) {
       expect(tops[i]!, `${order[i]} must sit below ${order[i - 1]}`).toBeGreaterThan(tops[i - 1]!);
+    }
+  });
+
+  it('leaves no abbreviated label on the current template', async () => {
+    const html = await renderInvoiceHtml(vatModel());
+    for (const abbreviation of ['ACCOUNT NO.', 'VAT NO.', 'PHONE NO.', 'WEB:', 'E-MAIL', 'REGISTRATION NO.']) {
+      expect(html, abbreviation).not.toContain(abbreviation);
     }
   });
 
@@ -109,34 +121,59 @@ describe('the letterhead', () => {
     }
   });
 
-  it('puts the second group back at its original height when there is no VAT number', async () => {
-    // A business without a VAT number prints the six-line letterhead, and it
-    // must land exactly where the previous template had it.
+  it('omits the VAT line for a business that has no VAT number', async () => {
     const html = await renderInvoiceHtml(
       vatModel({ company: { ...TEMPLATE_DEFAULTS, vatNumber: '' } }),
     );
-    expect(labelled(html, 'VAT NO.:')).toBeUndefined();
-    const phone = labelled(html, 'PHONE NO. :');
-    expect(phone).toBeDefined();
-    const expected =
-      COMPANY_BLOCK.firstLineInkTop + 5 * COMPANY_BLOCK.primaryPitch + COMPANY_BLOCK.secondaryGap;
-    // The ink top is converted to a box top for rendering, so compare the
-    // difference against the VAT case rather than the raw constant.
-    const withVat = labelled(
-      await renderInvoiceHtml(vatModel()),
-      'PHONE NO. :',
-    );
-    expect(withVat!.top - phone!.top).toBeCloseTo(COMPANY_BLOCK.primaryPitch, 2);
-    expect(expected).toBeCloseTo(292.0, 2);
+    expect(labelled(html, 'VAT Number:')).toBeUndefined();
+    expect(labelled(html, 'Phone Number:')).toBeDefined();
+    const letterhead = blocks(html).filter((b) => Math.abs(b.left - COMPANY_BLOCK.left) < 0.01);
+    expect(letterhead.length).toBe(9);
+  });
+
+  it('pitches the lines evenly', async () => {
+    const html = await renderInvoiceHtml(vatModel());
+    const tops = blocks(html)
+      .filter((b) => Math.abs(b.left - COMPANY_BLOCK.left) < 0.01)
+      .map((b) => b.top)
+      .sort((a, b) => a - b);
+    for (let i = 1; i < tops.length; i += 1) {
+      expect(tops[i]! - tops[i - 1]!, `gap ${i}`).toBeCloseTo(COMPANY_BLOCK.modernPitch, 2);
+    }
+  });
+
+  /**
+   * The defect this pins is the one that reached every VAT invoice: with ten
+   * letterhead lines at the Word original's pitches the last of them, the
+   * e-mail address, was drawn at ink top 349.9 -- its descenders inside the
+   * items table, whose top rule is at 358.2 -- so it printed over the navy
+   * header. It is measured here rather than described, because a tenth line
+   * appears only when the business has a VAT number.
+   */
+  it('finishes clear of the items table, with a VAT number and without', async () => {
+    for (const vatNumber of [TEMPLATE_DEFAULTS.vatNumber, '']) {
+      const html = await renderInvoiceHtml(
+        vatModel({ company: { ...TEMPLATE_DEFAULTS, vatNumber } }),
+      );
+      const letterhead = blocks(html).filter(
+        (b) => Math.abs(b.left - COMPANY_BLOCK.left) < 0.01,
+      );
+      const lowest = Math.max(...letterhead.map((b) => b.top));
+      // Box top plus the 10 pt line box: the bottom of the type.
+      expect(lowest + COMPANY_BLOCK.primaryFontSize, `vatNumber "${vatNumber}"`).toBeLessThan(
+        TABLE.top,
+      );
+    }
   });
 });
 
 describe('the vehicle box', () => {
   it('holds two lines on the current template, both inside the rule', async () => {
     const html = await renderInvoiceHtml(vatModel());
-    expect(labelled(html, 'REGISTRATION NO.:')).toBeDefined();
-    expect(labelled(html, 'VEHICLE MODEL:')).toBeDefined();
+    expect(labelled(html, 'Registration Number:')).toBeDefined();
+    expect(labelled(html, 'Vehicle Model:')).toBeDefined();
     // COLOR is not on the 3 December template, and the box is too short for it.
+    expect(labelled(html, 'Colour:')).toBeUndefined();
     expect(labelled(html, 'COLOR:')).toBeUndefined();
 
     const lastLineInk =
@@ -159,14 +196,15 @@ describe('the vehicle box', () => {
 });
 
 describe('the items table', () => {
-  it('prints the six VAT template columns without the Value column', async () => {
+  it('prints the seven VAT template columns, numbered, without the Value column', async () => {
     const html = await renderInvoiceHtml(vatModel());
     expect(TABLE.columns.map((c) => c.label)).toEqual([
+      'No.',
       'Part Number',
       'Description',
       'Quantity',
       'Price',
-      'Vat Rate',
+      'VAT Rate',
       'Gross',
     ]);
     for (const column of TABLE.columns) {
@@ -293,5 +331,196 @@ describe('the items table', () => {
     expect(html).toContain('TOTAL AMOUNT');
     expect(html).toContain('BALANCE PAID');
     expect(html).toContain('BALANCE DUE');
+  });
+});
+
+/**
+ * The numbered, priced item table.
+ *
+ * Every assertion here is about how a figure is PRESENTED. None of them
+ * recalculates anything: the models below carry pence worked out by hand from
+ * the confirmed rules (Value = Quantity x Price, VAT = Value x rate, Gross =
+ * Value + VAT, Balance Due = Total - Paid), and the template is checked for
+ * printing exactly those pence.
+ */
+describe('item numbering', () => {
+  const threeLines = () =>
+    vatModel({
+      items: [
+        { partNumber: 'A-1', description: 'First line', quantity: '1', pricePence: 10_000, valuePence: 10_000, vatRateBasisPoints: 2000, vatPence: 2_000, grossPence: 12_000 },
+        { partNumber: 'B-2', description: 'Second line', quantity: '2', pricePence: 5_000, valuePence: 10_000, vatRateBasisPoints: 2000, vatPence: 2_000, grossPence: 12_000 },
+        { partNumber: 'C-3', description: 'Third line', quantity: '3', pricePence: 1_000, valuePence: 3_000, vatRateBasisPoints: 0, vatPence: 0, grossPence: 3_000 },
+      ],
+      totalValuePence: 23_000,
+      totalVatPence: 4_000,
+      totalAmountPence: 27_000,
+      amountPaidPence: 10_000,
+      balanceDuePence: 17_000,
+    });
+
+  /** The cells of each item row, in order, as the markup has them. */
+  function itemRows(html: string): string[][] {
+    const cellRe = /<div class="mtc-item-cell" data-column="[^"]*"[^>]*>([\s\S]*?)<\/div>/g;
+    // Split on the row marker rather than matching a whole row: a row's last
+    // cell closes against the row's own closing tag, so a lookahead for the
+    // end of the row swallows it.
+    return html
+      .split('<div class="mtc-item-row"')
+      .slice(1)
+      .map((chunk) =>
+        [...chunk.matchAll(cellRe)].map((m) =>
+          m[1]!
+            .replace(/<[^>]+>/g, '')
+            .replace(/&#x27;/g, "'")
+            .replace(/&amp;/g, '&')
+            .trim(),
+        ),
+      );
+  }
+
+  it('numbers every line sequentially from one, in displayed order', async () => {
+    const rows = itemRows(await renderInvoiceHtml(threeLines()));
+    expect(rows).toHaveLength(3);
+    expect(rows.map((cells) => cells[0])).toEqual(['1', '2', '3']);
+    // And each number stays on the row of the part it numbers.
+    expect(rows.map((cells) => cells[1])).toEqual(['A-1', 'B-2', 'C-3']);
+  });
+
+  it('gives each item its own row, with every column on that row', async () => {
+    const rows = itemRows(await renderInvoiceHtml(threeLines()));
+    for (const cells of rows) {
+      expect(cells).toHaveLength(TABLE.columns.length);
+    }
+    expect(rows[1]).toEqual(['2', 'B-2', 'Second line', '2', '£50.00', '20.00%', '£120.00']);
+  });
+
+  it('carries the numbering on across a page break rather than restarting', async () => {
+    const items = Array.from({ length: 22 }, (_, i) => ({
+      partNumber: `PART-${i + 1}`,
+      description: `Service line ${i + 1} with a description long enough to wrap onto a second line`,
+      quantity: '1',
+      pricePence: 10_000,
+      valuePence: 10_000,
+      vatRateBasisPoints: 2000,
+      vatPence: 2_000,
+      grossPence: 12_000,
+    }));
+    const html = await renderInvoiceHtml(
+      vatModel({
+        items,
+        totalValuePence: 220_000,
+        totalVatPence: 44_000,
+        totalAmountPence: 264_000,
+        amountPaidPence: 0,
+        balanceDuePence: 264_000,
+      }),
+    );
+    const numbers = itemRows(html).map((cells) => Number(cells[0]));
+    expect(numbers).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
+    expect(html).toContain('Page 1 of');
+  });
+
+  it('never leaves the totals on a page with no items', async () => {
+    // Seven wrapping lines fill page one exactly, which used to push TOTAL
+    // AMOUNT, BALANCE PAID and BALANCE DUE onto a page of their own.
+    const longDescription =
+      'Michelin Pilot Sport 5 245/40R18 XL \u2014 mobile fitting, wheel balancing and new valve included';
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      partNumber: `PART-${i + 1}`,
+      description: longDescription,
+      quantity: '1',
+      pricePence: 10_000,
+      valuePence: 10_000,
+      vatRateBasisPoints: 2000,
+      vatPence: 2_000,
+      grossPence: 12_000,
+    }));
+    const pages = paginateInvoice(items);
+    const totalsPage = pages.find((page) => page.showTotals);
+    expect(totalsPage).toBeDefined();
+    expect(totalsPage!.items.length).toBeGreaterThan(0);
+  });
+});
+
+describe('money on the page', () => {
+  const model = () =>
+    vatModel({
+      items: [
+        { partNumber: 'NT-01', description: 'New tyres', quantity: '2', pricePence: 19_000, valuePence: 38_000, vatRateBasisPoints: 2000, vatPence: 7_600, grossPence: 45_600 },
+        { partNumber: 'CO-01', description: 'Call out charges', quantity: '1', pricePence: 9_500, valuePence: 9_500, vatRateBasisPoints: 2000, vatPence: 1_900, grossPence: 11_400 },
+      ],
+      totalValuePence: 47_500,
+      totalVatPence: 9_500,
+      totalAmountPence: 57_000,
+      amountPaidPence: 10_000,
+      balanceDuePence: 47_000,
+    });
+
+  it('prints the pound sign before every price, gross and total', async () => {
+    const html = await renderInvoiceHtml(model());
+    for (const amount of ['£190.00', '£456.00', '£95.00', '£114.00', '£570.00', '£100.00', '£470.00']) {
+      expect(html, amount).toContain(amount);
+    }
+    // No bare figure left anywhere a money figure is printed.
+    for (const bare of ['>190.00<', '>456.00<', '>570.00<', '>470.00<']) {
+      expect(html, bare).not.toContain(bare);
+    }
+  });
+
+  it('leaves quantities and VAT rates alone', async () => {
+    const html = await renderInvoiceHtml(model());
+    expect(html).toContain('>20.00%<');
+    expect(html).not.toContain('£20.00%');
+    expect(html).not.toContain('£2<');
+    expect(html).toContain('>2<');
+  });
+
+  it('does not change the figures, only how they are written', async () => {
+    const html = await renderInvoiceHtml(model());
+    // Gross = Value + VAT on each line; the total is the sum of the Gross
+    // column; Balance Due is Total - Paid, with no VAT added to what was paid.
+    expect(45_600 + 11_400).toBe(57_000);
+    expect(57_000 - 10_000).toBe(47_000);
+    expect(html).toContain('£570.00');
+    expect(html).toContain('£470.00');
+    // The amount paid is printed exactly as recorded.
+    expect(html).toContain('£100.00');
+  });
+
+  it('keeps the bare figures on an invoice issued under the pre-VAT template', async () => {
+    const html = await renderInvoiceHtml(
+      vatModel({ calculationRuleId: 'gross-equals-value', showsVat: false }),
+    );
+    // The totals block always carried the symbol; the item cells did not, and
+    // an already-issued document keeps the shape it was issued in.
+    expect(html).toContain('>100.00<');
+    expect(html).not.toContain('>£100.00<');
+  });
+});
+
+describe('the totals block', () => {
+  it('sets BALANCE DUE apart from the two rows above it', async () => {
+    const html = await renderInvoiceHtml(vatModel());
+    // The tint is drawn once, on the last row only.
+    expect((html.match(new RegExp(COLOURS.totalsHighlightFill, 'gi')) ?? []).length).toBe(1);
+  });
+
+  /** How each totals amount is placed in its cell. */
+  function amountAlignments(html: string): string[] {
+    return [...html.matchAll(/justify-content:([a-z-]+)[^"]*"><span>-?£/g)].map((m) => m[1]!);
+  }
+
+  it('ranges the amounts right, under the Gross column', async () => {
+    const alignments = amountAlignments(await renderInvoiceHtml(vatModel()));
+    expect(alignments).toHaveLength(3);
+    expect(alignments.every((a) => a === 'flex-end')).toBe(true);
+  });
+
+  it('leaves the pre-VAT template totals centred, as issued', async () => {
+    const alignments = amountAlignments(
+      await renderInvoiceHtml(vatModel({ calculationRuleId: 'gross-equals-value', showsVat: false })),
+    );
+    expect(alignments).toHaveLength(3);
+    expect(alignments.every((a) => a === 'center')).toBe(true);
   });
 });

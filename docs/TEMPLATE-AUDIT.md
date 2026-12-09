@@ -184,3 +184,91 @@ The template shows both `VALUE` and `Gross` but every cell is empty, so the docu
 defines no relationship between them. No historical completed MTC invoice was supplied or
 found on this machine. See `docs/OPEN-QUESTIONS.md` item 1 — this is the one business rule
 that must be confirmed before finalisation is enabled in production.
+
+---
+
+## 8. Departures from the Word original — current template, 9 December 2026
+
+Sections 1–7 record the Word document as it was supplied, and that remains the
+reference for the pre-VAT template: an invoice issued under `gross-equals-value`
+is still drawn through the geometry above, so re-rendering it produces the
+document the customer was sent.
+
+The **current** template no longer reproduces the Word original exactly. The
+changes below were made to the shared template (`InvoiceDocument.tsx` and
+`template-geometry.ts`), so every newly finalised invoice and every regenerated
+PDF carries them. Stored PDFs are untouched.
+
+### Two defects the original geometry produced
+
+1. **The letterhead printed over the items table.** Ten letterhead lines — which
+   is what a VAT-registered business has — at the original's 21.1 / 18.4 pt
+   pitches put the last line's ink top at 349.9, with its descenders inside the
+   items table whose top rule is at 358.2. All ten lines are now set on one
+   18.6 pt pitch, which seats them clear of the table and squares up the column.
+   A nine-line letterhead still falls exactly where the original puts it.
+2. **The ruled boxes clipped customer data.** A customer name longer than the
+   DELIVER TO box was ellipsised and a four-line address ran out through the
+   bottom rule. Both boxes now take the height their measured text needs, from
+   the same top, bounded so they stay clear of what follows.
+
+### Items table
+
+| # | Column | width pt | note |
+|---|---|---|---|
+| 1 | No. | 27.5 | new — sequential line numbering |
+| 2 | Part Number | 74 | |
+| 3 | Description | 136.1 | takes the remainder |
+| 4 | Quantity | 56 | |
+| 5 | Price | 64 | |
+| 6 | VAT Rate | 62 | was `Vat Rate` |
+| 7 | Gross | 72 | |
+
+Sums to 491.6 pt, the table width. The `Value` column stays removed.
+
+Each item is now a row of its own: 4.3 pt of padding above and below, a 0.5 pt
+`#C7CDD6` hairline beneath every row but the last, and a height set by its
+tallest cell so a wrapped description cannot run into the item below. 4.3 pt is
+the table's own `tblCellMar`, so a row is inset from its neighbours by exactly
+what a cell is inset from its rule; with the hairline that leaves 9.1 pt between
+items against 13.4 pt of line pitch within one. It is also the most the spacing
+can take without costing a page — ten single-line items need 225 pt of the
+226.4 pt available beside the totals. Headings
+are aligned with the columns they head rather than all flush left. Totals labels
+span columns 1–5 and the amounts span 6–7, ranged right under Gross; BALANCE DUE
+is set in the navy on a `#EEF2F7` tint.
+
+Item prices and gross amounts carry the pound sign, as the Word original's own
+amount cells do (section 4). Quantities and VAT rates do not.
+
+### Labels
+
+`ACCOUNT NO. :`, `VAT NO.`, `PHONE NO. :`, `WEB`, `E-MAIL` and
+`REGISTRATION NO.` are written out in full, in title case: `Account Number:`,
+`VAT Number:`, `Phone Number:`, `Website:`, `Email Address:`,
+`Registration Number:`. Title case rather than capitals partly for readability
+and partly because `REGISTRATION NUMBER: HV22 0ZJ` is 172 pt of capitals in a
+box with 164 pt of room. The section headings (`INVOICE`, `DELIVER TO`) and the
+totals labels stay in capitals.
+
+### Glyph widths
+
+`src/features/invoice/text-metrics.ts` carries the advance width of every
+character the template can print, in 1/1000 em, so that row heights and box
+heights can be computed before a browser lays anything out. They were read out
+of Chromium with `canvas.measureText` at 1000 px, and each is the **larger** of
+Century Gothic and the bundled URW Gothic — a Windows machine renders the
+preview in the first and a Linux server renders the PDF in the second, and
+Century Gothic is 5–20 % wider glyph for glyph.
+
+This replaced a single "average character width" constant, which over-estimated
+ordinary descriptions badly enough to split a one-page invoice and orphan its
+totals block on a second page.
+
+### What `npm run verify:template` now measures
+
+The pixel diff against the Word original is **8.46 %**, up from 3.08 %, and the
+increase is the list above. It is no longer a fidelity check for the current
+template; it is a fidelity check for the pre-VAT one, and a record of how far
+the current template has deliberately moved. Use `npm run verify:layout` to
+check the current template.

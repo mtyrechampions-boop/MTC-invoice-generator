@@ -4,13 +4,14 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   Wallet,
+  HandCoins,
   AlertCircle,
   FileCheck2,
   RefreshCw,
-  CircleCheck,
-  CircleDashed,
-  CircleSlash,
   ChevronRight,
+  Inbox,
+  CloudOff,
+  ReceiptText,
 } from 'lucide-react';
 import {
   Card,
@@ -18,31 +19,19 @@ import {
   CardTitle,
   CardDescription,
   Alert,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
   Button,
   EmptyState,
 } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
 import { InvoiceTable } from '@/components/invoices/InvoiceTable';
-import {
-  MonthlyBarChart,
-  StatusDonut,
-  monthParts,
-  SERIES_INVOICED,
-  SERIES_RECEIVED,
-} from '@/components/dashboard/charts';
+import { FinancialStatCard } from '@/components/dashboard/FinancialStatCard';
+import { DashboardDateFilter } from '@/components/dashboard/DashboardDateFilter';
+import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
+import { MonthlyInvoicingCard } from '@/components/dashboard/MonthlyInvoicingCard';
+import { InvoiceStatusCard } from '@/components/dashboard/InvoiceStatusCard';
 import { formatGBP } from '@/lib/money';
 import { formatDateTime, cn } from '@/lib/utils';
-import type {
-  DashboardStats,
-  ActivityEntry,
-  DashboardRangeKey,
-} from '@/features/invoice/queries';
+import type { DashboardStats, ActivityEntry, DashboardRangeKey } from '@/features/invoice/queries';
 import type { InvoiceListRow } from '@/features/invoice/types';
 
 export interface DashboardData {
@@ -57,90 +46,6 @@ export interface DashboardData {
 const REFRESH_MS = 30_000;
 
 /**
- * The ranges offered in the filter. The labels and keys mirror
- * DASHBOARD_RANGES on the server; the server narrows whatever arrives to a
- * known key, so this list is a convenience, not a trust boundary.
- */
-const RANGES: { key: DashboardRangeKey; label: string; short: string }[] = [
-  { key: '3m', label: 'Last 3 months', short: '3M' },
-  { key: '6m', label: 'Last 6 months', short: '6M' },
-  { key: '12m', label: 'Last 12 months', short: '12M' },
-  { key: 'all', label: 'All time', short: 'All' },
-];
-
-/* Tints for the stat-card icons. Deliberately a fixed set rather than arbitrary
-   colour: four meanings, four tints, used consistently. */
-const TINTS = {
-  blue: 'bg-blue-50 text-blue-700',
-  navy: 'bg-primary/10 text-primary',
-  green: 'bg-emerald-50 text-emerald-700',
-  amber: 'bg-amber-50 text-amber-700',
-} as const;
-
-function StatCard({
-  label,
-  value,
-  sub,
-  icon: Icon,
-  tint,
-}: {
-  label: string;
-  value: string;
-  sub?: React.ReactNode;
-  icon: React.ComponentType<{ className?: string }>;
-  tint: keyof typeof TINTS;
-}) {
-  return (
-    <Card className="p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <span className={cn('rounded-xl p-2.5', TINTS[tint])}>
-          <Icon className="h-5 w-5" aria-hidden />
-        </span>
-      </div>
-      <p className="mt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </p>
-      <p className="mt-1 break-words text-2xl font-semibold leading-tight tnum sm:text-[26px]">
-        {value}
-      </p>
-      {sub ? <p className="mt-1.5 text-xs text-muted-foreground">{sub}</p> : null}
-    </Card>
-  );
-}
-
-/** A legend row: swatch, label, count, and share of the total. */
-function LegendRow({
-  colour,
-  label,
-  count,
-  total,
-  icon: Icon,
-}: {
-  colour: string;
-  label: string;
-  count: number;
-  total: number;
-  icon?: React.ComponentType<{ className?: string }>;
-}) {
-  const share = total > 0 ? Math.round((count / total) * 100) : 0;
-  return (
-    <li className="flex items-center gap-2.5 py-1.5 text-sm">
-      <span
-        className="h-2.5 w-2.5 shrink-0 rounded-full"
-        style={{ backgroundColor: colour }}
-        aria-hidden
-      />
-      {Icon ? <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
-      <span className="min-w-0 flex-1 truncate text-foreground/80">{label}</span>
-      <span className="shrink-0 font-medium tnum">{count}</span>
-      <span className="w-10 shrink-0 text-right text-xs text-muted-foreground tnum">
-        {total > 0 ? `${share}%` : '—'}
-      </span>
-    </li>
-  );
-}
-
-/**
  * The live part of the dashboard.
  *
  * The server renders this once with figures it has already read, so the first
@@ -148,14 +53,23 @@ function LegendRow({
  * mismatch. After that it re-reads /api/dashboard every thirty seconds.
  *
  * Two things keep the query count down: a hidden tab does not poll at all
- * (nobody is looking), and becoming visible again triggers one immediate refresh
- * rather than waiting out the interval.
+ * (nobody is looking), and becoming visible again triggers one immediate
+ * refresh rather than waiting out the interval.
  *
  * Every number drawn here arrives from that endpoint, which aggregates in
  * MongoDB. There are no sample figures and no placeholders: an empty database
- * renders zeros and says why.
+ * renders zeros and says why, and a failed refresh keeps the last figures it
+ * successfully read and says so rather than substituting anything.
  */
-export function DashboardLive({ initial }: { initial: DashboardData }) {
+export function DashboardLive({
+  initial,
+  greeting,
+  firstName,
+}: {
+  initial: DashboardData;
+  greeting: string;
+  firstName: string;
+}) {
   const [data, setData] = React.useState(initial);
   const [range, setRange] = React.useState<DashboardRangeKey>(initial.stats.rangeKey);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -234,84 +148,79 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
   const nothingYet = stats.totalRecords === 0 && stats.rangeKey === 'all';
   const noneInRange = stats.totalRecords === 0;
   const owing = stats.unpaidCount + stats.partiallyPaidCount;
-  const settledShare =
-    stats.totalInvoicedPence > 0
-      ? Math.round((stats.totalPaidPence / stats.totalInvoicedPence) * 100)
-      : 0;
-
-  const statusSlices = [
-    { label: 'Paid in full', count: stats.paidCount, colour: '#059669', icon: CircleCheck },
-    {
-      label: 'Partially paid',
-      count: stats.partiallyPaidCount,
-      colour: '#d97706',
-      icon: CircleDashed,
-    },
-    { label: 'Unpaid', count: stats.unpaidCount, colour: '#1e3a8a', icon: CircleSlash },
-  ];
-  const issuedInStatus = statusSlices.reduce((sum, s) => sum + s.count, 0);
+  const collectedShare =
+    stats.totalInvoicedPence > 0 ? stats.totalPaidPence / stats.totalInvoicedPence : 0;
+  const outstandingShare =
+    stats.totalInvoicedPence > 0 ? stats.totalOutstandingPence / stats.totalInvoicedPence : 0;
 
   return (
     <>
+      <DashboardHeader
+        greeting={greeting}
+        firstName={firstName}
+        nextInvoiceNumber={data.nextInvoiceNumber}
+        filter={
+          <DashboardDateFilter value={range} onChange={chooseRange} disabled={refreshing} />
+        }
+      />
+
+      {/**
+       * A failed refresh is shown, never papered over. The figures on screen are
+       * the last ones actually read from the database, and this says so.
+       */}
       {staleError ? (
         <Alert tone="warning" className="mb-4" title="Showing the last figures read">
-          {staleError}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="flex items-center gap-1.5">
+              <CloudOff className="h-4 w-4 shrink-0" aria-hidden />
+              {staleError}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void refresh(range, true)}
+              loading={refreshing}
+            >
+              {refreshing ? null : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+              Retry
+            </Button>
+          </div>
         </Alert>
       ) : null}
 
-      {/* Toolbar: the period every figure below covers, and how fresh it is. */}
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          className="inline-flex w-full rounded-lg border border-border bg-surface p-1 shadow-card sm:w-auto"
-          role="group"
-          aria-label="Period"
+      {/* How fresh the figures are, and the manual refresh. */}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-xs text-muted-foreground">
+          <span
+            className={cn(
+              'mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle',
+              staleError ? 'bg-status-part' : 'bg-status-paid',
+            )}
+            aria-hidden
+          />
+          <span className="hidden sm:inline">
+            {staleError ? 'Last successful read from MongoDB' : 'Live from MongoDB · read'}{' '}
+          </span>
+          <span className="sm:hidden">Read </span>
+          <span className="tnum">{formatDateTime(stats.generatedAtISO)}</span>
+        </p>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void refresh(range, true)}
+          loading={refreshing}
+          aria-label="Refresh figures now"
+          className="shrink-0"
         >
-          {RANGES.map((option) => {
-            const active = option.key === range;
-            return (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => chooseRange(option.key)}
-                aria-pressed={active}
-                className={cn(
-                  'flex-1 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:flex-none sm:px-3',
-                  active
-                    ? 'bg-primary text-primary-foreground shadow-sm'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
-              >
-                <span className="sm:hidden">{option.short}</span>
-                <span className="hidden sm:inline">{option.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 sm:justify-end">
-          <p className="text-xs text-muted-foreground">
-            <span className="hidden sm:inline">Live from MongoDB · read </span>
-            <span className="sm:hidden">Read </span>
-            {formatDateTime(stats.generatedAtISO)}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void refresh(range, true)}
-            loading={refreshing}
-            aria-label="Refresh figures now"
-            className="shrink-0"
-          >
-            {refreshing ? null : <RefreshCw className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">Refresh now</span>
-            <span className="sm:hidden">Refresh</span>
-          </Button>
-        </div>
+          {refreshing ? null : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+          <span className="hidden sm:inline">Refresh now</span>
+          <span className="sm:hidden">Refresh</span>
+        </Button>
       </div>
 
       {/* The four headline figures. All four cover the selected period. */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
+      <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <FinancialStatCard
           label="Total invoiced"
           value={formatGBP(stats.totalInvoicedPence)}
           /**
@@ -324,183 +233,100 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
            * with only historical invoices. It appears when it is non-zero and
            * says nothing when there is nothing to say.
            */
-          sub={
-            stats.totalVatPence > 0
-              ? `Includes ${formatGBP(stats.totalVatPence)} VAT · ${stats.rangeLabel}`
-              : `${stats.rangeLabel} · voids excluded`
+          context={
+            stats.totalVatPence > 0 ? (
+              <>
+                {stats.rangeLabel} · includes{' '}
+                <span className="font-medium text-foreground/80 tnum">
+                  {formatGBP(stats.totalVatPence)}
+                </span>{' '}
+                VAT
+              </>
+            ) : (
+              `${stats.rangeLabel} · voids excluded`
+            )
           }
           icon={Wallet}
-          tint="navy"
+          tint="brand"
         />
-        <StatCard
+        <FinancialStatCard
           label="Total received"
           value={formatGBP(stats.totalPaidPence)}
-          sub={
+          context={
             stats.totalInvoicedPence > 0
-              ? `${settledShare}% of invoiced collected`
+              ? `${Math.round(collectedShare * 100)}% of invoiced value collected`
               : 'Nothing invoiced in this period'
           }
-          icon={CircleCheck}
-          tint="green"
+          icon={HandCoins}
+          tint="paid"
+          meter={
+            stats.totalInvoicedPence > 0 ? { share: collectedShare, tone: 'paid' } : undefined
+          }
         />
-        <StatCard
+        <FinancialStatCard
           label="Outstanding"
           value={formatGBP(stats.totalOutstandingPence)}
-          sub={`${owing} invoice${owing === 1 ? '' : 's'} still owing`}
+          context={`${owing} invoice${owing === 1 ? '' : 's'} still owing`}
           icon={AlertCircle}
-          tint="amber"
+          tint="owing"
+          meter={
+            stats.totalInvoicedPence > 0 ? { share: outstandingShare, tone: 'owing' } : undefined
+          }
         />
-        <StatCard
+        <FinancialStatCard
           label="Invoices issued"
           value={String(stats.totalInvoices)}
-          sub={[
-            `${stats.totalDrafts} draft${stats.totalDrafts === 1 ? '' : 's'}`,
-            stats.totalVoided > 0 ? `${stats.totalVoided} void` : null,
-            `${stats.invoicesThisMonth} this month`,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+          context={
+            <>
+              {stats.rangeLabel} ·{' '}
+              {[
+                `${stats.totalDrafts} draft${stats.totalDrafts === 1 ? '' : 's'}`,
+                stats.totalVoided > 0 ? `${stats.totalVoided} void` : null,
+                `${stats.invoicesThisMonth} this month`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </>
+          }
           icon={FileCheck2}
-          tint="blue"
+          tint="neutral"
         />
       </div>
 
-      {/* Charts. Two thirds / one third from xl, stacked below it. */}
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="min-w-0 xl:col-span-2">
-          <CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <CardTitle>Monthly invoicing</CardTitle>
-              <CardDescription>
-                Issued invoices by invoice date, oldest first.
-                {stats.monthly.length > 0
-                  ? ` ${monthParts(stats.monthly[0]!.month).long} to ${monthParts(stats.monthly[stats.monthly.length - 1]!.month).long}.`
-                  : ''}
-              </CardDescription>
-            </div>
-            <ul className="flex shrink-0 items-center gap-4 text-xs text-muted-foreground">
-              <li className="flex items-center gap-1.5">
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: SERIES_INVOICED }}
-                  aria-hidden
-                />
-                Invoiced
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: SERIES_RECEIVED }}
-                  aria-hidden
-                />
-                Received
-              </li>
-            </ul>
-          </CardHeader>
-
-          <div className="px-3 pb-4 sm:px-5">
-            {stats.monthly.some((m) => m.count > 0) ? (
-              <>
-                <MonthlyBarChart data={stats.monthly} />
-                {/* The same figures as text. The chart is a summary; this is the
-                    record, and it is what a screen reader or a printout gets. */}
-                <details className="mt-2 rounded-lg border border-border">
-                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
-                    Show these months as a table
-                  </summary>
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH>Month</TH>
-                        <TH className="text-right">Issued</TH>
-                        <TH className="text-right">Invoiced</TH>
-                        <TH className="text-right">Received</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {[...stats.monthly].reverse().map((row) => (
-                        <TR key={row.month}>
-                          <TD className="whitespace-nowrap">{monthParts(row.month).long}</TD>
-                          <TD className="text-right tnum">{row.count}</TD>
-                          <TD className="text-right tnum">{formatGBP(row.invoicedPence)}</TD>
-                          <TD className="text-right tnum">{formatGBP(row.paidPence)}</TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </details>
-              </>
-            ) : (
-              <EmptyState
-                title="Nothing to chart yet"
-                description={
-                  nothingYet
-                    ? 'The chart fills in as invoices are issued.'
-                    : `No invoices were issued in this period (${stats.rangeLabel.toLowerCase()}).`
-                }
-              />
-            )}
-          </div>
-        </Card>
-
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle>Invoice status</CardTitle>
-            <CardDescription>Issued invoices, {stats.rangeLabel.toLowerCase()}.</CardDescription>
-          </CardHeader>
-          <div className="px-5 pb-5">
-            {issuedInStatus === 0 ? (
-              <EmptyState
-                title="No issued invoices"
-                description="A draft has no invoice number and is not counted here."
-              />
-            ) : (
-              <>
-                <StatusDonut
-                  slices={statusSlices.map(({ label, count, colour }) => ({
-                    label,
-                    count,
-                    colour,
-                  }))}
-                  centreLabel={issuedInStatus === 1 ? 'invoice' : 'invoices'}
-                />
-                <ul className="mt-4 divide-y divide-border">
-                  {statusSlices.map((slice) => (
-                    <LegendRow
-                      key={slice.label}
-                      colour={slice.colour}
-                      label={slice.label}
-                      count={slice.count}
-                      total={issuedInStatus}
-                      icon={slice.icon}
-                    />
-                  ))}
-                </ul>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  {formatGBP(stats.totalOutstandingPence)} outstanding across {owing} invoice
-                  {owing === 1 ? '' : 's'}.
-                </p>
-              </>
-            )}
-          </div>
-        </Card>
+      {/* Analytics. Two thirds / one third from xl, stacked below it. */}
+      <div className="mt-3 grid grid-cols-1 items-stretch gap-3 xl:grid-cols-3">
+        <MonthlyInvoicingCard
+          monthly={stats.monthly}
+          rangeLabel={stats.rangeLabel}
+          emptyBecauseNoRecords={nothingYet}
+        />
+        <InvoiceStatusCard
+          paidCount={stats.paidCount}
+          partiallyPaidCount={stats.partiallyPaidCount}
+          unpaidCount={stats.unpaidCount}
+          outstandingPence={stats.totalOutstandingPence}
+          rangeLabel={stats.rangeLabel}
+        />
       </div>
 
       {/* Recent invoices. */}
-      <Card className="mt-4">
-        <CardHeader className="flex-row items-center justify-between">
-          <div>
-            <CardTitle>Recent invoices</CardTitle>
+      <Card className="mt-3">
+        <CardHeader className="flex-row items-center justify-between gap-3 border-b border-border">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <ReceiptText className="h-4 w-4 text-muted-foreground" aria-hidden />
+              Recent invoices
+            </CardTitle>
             <CardDescription className="hidden sm:block">
               The eight most recently created records, drafts included.
             </CardDescription>
           </div>
           <Link
             href="/dashboard/history"
-            className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary hover:underline"
+            className="flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-hover"
           >
             View all
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
           </Link>
         </CardHeader>
         <InvoiceTable
@@ -516,9 +342,9 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
       </Card>
 
       {canViewActivity ? (
-        <Card className="mt-4">
-          <CardHeader>
-            <CardTitle>Recent activity</CardTitle>
+        <Card className="mt-3">
+          <CardHeader className="border-b border-border">
+            <CardTitle className="text-sm">Recent activity</CardTitle>
             <CardDescription>
               From the audit trail: who did what, and when. Failed sign-ins are recorded but not
               listed here.
@@ -526,22 +352,21 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
           </CardHeader>
           {activity.length === 0 ? (
             <EmptyState
+              icon={Inbox}
+              compact
               title="No activity recorded yet"
               description="Entries appear as accounts and invoices are used."
             />
           ) : (
-            <ol className="px-5 pb-5">
+            <ol className="px-5 py-5">
               {activity.map((entry, index) => (
                 <li key={entry.id} className="relative flex gap-3 pb-4 last:pb-0">
                   {/* The connecting rule, drawn per item so the last one stops. */}
                   {index < activity.length - 1 ? (
-                    <span
-                      className="absolute left-[5px] top-4 h-full w-px bg-border"
-                      aria-hidden
-                    />
+                    <span className="absolute left-[5px] top-4 h-full w-px bg-border" aria-hidden />
                   ) : null}
                   <span
-                    className="relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-primary ring-4 ring-primary/10"
+                    className="relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-primary ring-4 ring-primary/15"
                     aria-hidden
                   />
                   <div className="min-w-0 flex-1">
@@ -568,9 +393,15 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
         </Card>
       ) : null}
 
+      {/**
+       * The two empty states, which say different things. An empty database is
+       * a new installation; an empty period is a filter choice. Neither is
+       * drawn as a chart of zeros.
+       */}
       {nothingYet ? (
-        <Card className="mt-4">
+        <Card className="mt-3">
           <EmptyState
+            icon={Inbox}
             title="No invoices in the database yet"
             description="Every figure above is read from MongoDB, so they will stay at zero until the first invoice is created."
             action={
@@ -581,19 +412,19 @@ export function DashboardLive({ initial }: { initial: DashboardData }) {
           />
         </Card>
       ) : noneInRange ? (
-        <Alert tone="info" className="mt-4" title="No records in this period">
-          There are invoices in the database, but none dated within {stats.rangeLabel.toLowerCase()}.
-          Choose a longer period to see them.
+        <Alert tone="info" className="mt-3" title="No records in this period">
+          There are invoices in the database, but none dated within {stats.rangeLabel.toLowerCase()}
+          . Choose a longer period to see them.
         </Alert>
       ) : null}
 
       <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
         Every figure covers {stats.rangeLabel.toLowerCase()}, by invoice date, and is read live from
-        MongoDB. Totals cover issued invoices only: a voided invoice keeps its record and its PDF but
-        is excluded from the money figures, and a draft has no invoice number and is not counted as
-        issued. Outstanding is the sum of the balances still owed, with overpaid invoices treated as
-        nil rather than as a credit against others. There is no VAT on these invoices — the Gross of
-        each line equals its VALUE, as confirmed by the business.
+        MongoDB. Totals cover issued invoices only: a voided invoice keeps its record and its PDF
+        but is excluded from the money figures, and a draft has no invoice number and is not counted
+        as issued. Outstanding is the sum of the balances still owed, with overpaid invoices treated
+        as nil rather than as a credit against others. Amounts received are VAT-inclusive, as
+        recorded on the invoice.
       </p>
     </>
   );

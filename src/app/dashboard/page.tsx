@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { FilePlus2 } from 'lucide-react';
 import { requireUser, userHas } from '@/lib/permissions';
 import { withPageAuth } from '@/lib/page-auth';
 import {
@@ -10,7 +9,6 @@ import {
 } from '@/features/invoice/queries';
 import { peekNextInvoiceNumber, getCalculationConfig } from '@/features/invoice/service';
 import { Alert } from '@/components/ui';
-import { buttonVariants } from '@/components/ui/variants';
 import { DashboardLive, type DashboardData } from '@/components/dashboard/DashboardLive';
 
 export const dynamic = 'force-dynamic';
@@ -63,27 +61,8 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1600px]">
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-            {greeting()}, {user.name.split(' ')[0]}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Dashboard overview · the next invoice number will be{' '}
-            <span className="font-medium tnum">#{nextNumber}</span>.
-          </p>
-        </div>
-        <Link
-          href="/dashboard/invoices/new"
-          className={buttonVariants({ className: 'w-full shrink-0 sm:w-auto' })}
-        >
-          <FilePlus2 className="h-4 w-4" />
-          Create Invoice
-        </Link>
-      </div>
-
       {!calc.ruleConfirmed ? (
-        <Alert tone="warning" title="Finalisation is paused" className="mb-5">
+        <Alert tone="warning" title="Finalisation is paused" className="mb-4">
           The relationship between the <strong>VALUE</strong> and <strong>Gross</strong> columns has
           not been confirmed with the business yet, so invoices can be drafted but not issued.{' '}
           {user.role === 'superadmin' ? (
@@ -97,7 +76,17 @@ export default async function DashboardPage() {
         </Alert>
       ) : null}
 
-      <DashboardLive initial={initial} />
+      {/**
+       * The greeting is computed here, on the server, and passed down: the
+       * time of day in Europe/London is the server's business to know, and
+       * deriving it in the browser would make the heading depend on the
+       * reader's own clock and time zone.
+       */}
+      <DashboardLive
+        initial={initial}
+        greeting={greeting()}
+        firstName={user.name.split(' ')[0] ?? user.name}
+      />
     </div>
   );
 }

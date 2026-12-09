@@ -52,6 +52,18 @@ export const COLOURS = {
    */
   tableHeaderFill: '#17365D',
   tableHeaderInk: '#ffffff',
+  /**
+   * The hairline between item rows, and the tint behind BALANCE DUE.
+   *
+   * Neither is in the Word original, which leaves the items area open and sets
+   * every totals row identically. They are the two additions that make a
+   * multi-line invoice readable: without a separator a three-line description
+   * and the single line under it read as one entry, and without the tint the
+   * figure the customer actually owes is indistinguishable from the two above
+   * it. Both are drawn from the existing navy, so nothing new enters the palette.
+   */
+  rowRule: '#C7CDD6',
+  totalsHighlightFill: '#EEF2F7',
 } as const;
 
 export const FONT = {
@@ -125,6 +137,25 @@ export const COMPANY_BLOCK = {
    */
   secondaryGap: 18.7,
   /**
+   * CURRENT TEMPLATE ONLY: one pitch for all ten lines, and a smaller one.
+   *
+   * The two-group model above is the Word original's, and it does not fit. With
+   * a VAT number present the block is ten lines at 21.1 / 18.4 pt, which puts
+   * the last line's ink top at 349.9 -- its descenders inside the items table,
+   * whose top rule is at 358.2. The e-mail address was printed over the navy
+   * header, on every invoice this business issues.
+   *
+   * 18.6 pt is the largest pitch that seats all ten lines above the table with a
+   * clear gap (last ink top 335.2, ink bottom ~344, table at 358.2), and it is
+   * still 1.86x the 10 pt type, so the block reads as evenly spaced rather than
+   * cramped. One pitch throughout also removes the step between the two groups,
+   * which is what made the label column look irregular.
+   *
+   * An invoice issued under the pre-VAT template keeps the two-group model, so
+   * it still re-renders as the document that was sent.
+   */
+  modernPitch: 18.6,
+  /**
    * EXACT from the XML, for the whole floating box: `wp:positionV` 132.28 pt
    * from the page, `wp:extent` 232.75 x 155.85 pt, `wp:positionH` -4.95 pt from
    * the left margin (so 46.05 pt absolute).
@@ -193,6 +224,50 @@ export const RIGHT_COLUMN = {
 
   /** Word text-box inset. */
   boxPaddingX: 6.8,
+
+  /**
+   * CURRENT TEMPLATE ONLY: the two ruled boxes grow with their contents.
+   *
+   * Fixed heights clipped real customer data. A four-line delivery address ran
+   * out through the bottom rule of the DELIVER TO box, and a customer name
+   * longer than the box was cut off with an ellipsis -- on the one line of an
+   * invoice that says who it is for. Both boxes now take the height their text
+   * needs, from the same top, and stop at a bottom that keeps them clear of what
+   * follows: the DELIVER TO caption below the vehicle box, and the items table
+   * below the customer box.
+   *
+   * A short invoice is unaffected: one line of name over two of address comes to
+   * 65.5 pt, under the original 67.5, so the box is still drawn at 67.5.
+   */
+  lineHeight: 12.5,
+  /**
+   * The line box as a multiple of the type size, so that when a box shrinks its
+   * type to fit, the leading shrinks with it. 12.5 / 10 pt, i.e. the line box
+   * the boxes are drawn on at full size.
+   */
+  lineHeightRatio: 1.25,
+  /** Space from the bottom of the name block to the top of the address block. */
+  deliverGroupGap: 14.2,
+  /** White space kept below the last line of either box. */
+  boxPaddingBottom: 6.95,
+  /** Gap below the first vehicle row, on top of that row's own lines. */
+  vehicleRowGap: 12.1,
+  /** Lowest the vehicle box may reach: the DELIVER TO caption's ink is at 212.6. */
+  vehicleBoxMaxBottom: 200,
+  /** Lowest the customer box may reach: the items table's top rule is at 358.2. */
+  deliverBoxMaxBottom: 348,
+  /**
+   * Smallest type either box will shrink to before it is clamped.
+   *
+   * The schema allows a 200-character customer name and a 600-character
+   * address, and no box that stays clear of the items table can hold that at a
+   * readable size, so there has to be a floor. 7.5 pt seats a 73-character
+   * company name over a six-line address -- a long but ordinary fleet customer,
+   * and the case scripts/verify-layout.ts holds. Beyond that the box is clamped
+   * and the tail of the address is not printed, which is the lesser fault: the
+   * alternative is type running down through the items table.
+   */
+  minFontSize: 7.5,
 } as const;
 
 /** Items table. Column widths are the Word grid (twips/20) and sum to 491.65. */
@@ -215,6 +290,33 @@ export const TABLE = {
   /** Word: tblCellMar 86 twips = 4.3 pt on every side. */
   cellPaddingX: 4.3,
   cellPaddingY: 4.3,
+
+  /**
+   * CURRENT TEMPLATE ONLY: vertical padding inside each item row, top and
+   * bottom, and the hairline drawn under every row but the last.
+   *
+   * The Word original is a blank open area that was filled in by hand, so one
+   * typed line was one item and nothing separated them. Once a description
+   * wraps -- and a tyre line with size, fitting and balancing always does --
+   * consecutive items run into each other with no way to tell where one ends.
+   *
+   * 4.3 pt is the table's own cell margin -- `tblCellMar` 86 twips, the same
+   * figure as cellPaddingX and cellPaddingY -- so a row is inset from its
+   * neighbours by exactly what a cell is inset from its rule. With the 0.5 pt
+   * hairline that puts 9.1 pt between the last line of one item and the first
+   * line of the next, against 13.4 pt of line pitch within an item: enough that
+   * the eye groups the lines of a wrapped description together and reads the
+   * next item as a new thing.
+   *
+   * It is also as far as the spacing can go without costing a page. Ten
+   * single-line items need 10 x 22.5 = 225 pt of the 226.4 pt an invoice has
+   * beside its totals; at 4.5 pt they need 229 and the tenth item moves to a
+   * second page. Anything looser buys white space with paper.
+   */
+  rowPaddingY: 4.3,
+  rowRuleWidth: 0.5,
+  /** Gap between the header rule and the first row's text. */
+  itemsAreaPaddingTop: 2.2,
   /**
    * The table uses the TableParagraph style, which inherits Normal and so is
    * 11 pt -- NOT the 10 pt of BodyText used elsewhere. Confirmed by measurement:
@@ -227,19 +329,38 @@ export const TABLE = {
   headerTextOffset: 1.4,
 
   /**
-   * The six VAT-invoice columns (Part Number, Description, Quantity, Price,
-   * Vat Rate, Gross), redistributed across the full 491.6 pt table width after
-   * removing the Value column from display.
+   * The seven VAT-invoice columns, across the full 491.6 pt table width.
    *
-   * The labels preserve the template's own capitalisation, including "Vat Rate".
+   * "No." is new. The template has no line numbering at all, which is fine for
+   * a document filled in by hand with one or two lines and useless on a real
+   * job sheet: a customer querying "the third tyre" has nothing to point at,
+   * and neither has anyone answering them. It is the narrowest column that can
+   * hold its own heading, so the 26 pt it takes comes out of the columns with
+   * the most slack rather than out of Description.
+   *
+   * Every width here was checked against what the column actually has to hold
+   * at 11 pt, using the measured advances in text-metrics.ts, and checked in
+   * the wider of the two faces the document can be set in -- so a column that
+   * holds its heading here holds it on a Windows machine too. Each width seats
+   * the bold heading and the widest realistic value inside the column less its
+   * two 4.3 pt cell margins: "£12,345.67" in Price and Gross, "20.00%" in VAT
+   * Rate, a part number as long as "MICH-24540", and "0.125" in Quantity.
+   *
+   * Only "Part Number" is deliberately left too narrow for its own heading,
+   * because the original wraps it over two lines and the 43.4 pt header row is
+   * the height it is to suit. Description takes whatever is left, as the one
+   * column whose content has no natural width.
+   *
+   * The Value column stays removed.
    */
   columns: [
-    { key: 'partNumber', label: 'Part Number', width: 72, align: 'left' },
-    { key: 'description', label: 'Description', width: 141, align: 'left' },
-    { key: 'quantity', label: 'Quantity', width: 60, align: 'right' },
-    { key: 'price', label: 'Price', width: 72, align: 'right' },
-    { key: 'vatRate', label: 'Vat Rate', width: 66, align: 'right' },
-    { key: 'gross', label: 'Gross', width: 80.6, align: 'right' },
+    { key: 'index', label: 'No.', width: 27.5, align: 'center' },
+    { key: 'partNumber', label: 'Part Number', width: 74, align: 'left' },
+    { key: 'description', label: 'Description', width: 136.1, align: 'left' },
+    { key: 'quantity', label: 'Quantity', width: 56, align: 'right' },
+    { key: 'price', label: 'Price', width: 64, align: 'right' },
+    { key: 'vatRate', label: 'VAT Rate', width: 62, align: 'right' },
+    { key: 'gross', label: 'Gross', width: 72, align: 'right' },
   ],
 
   /**
@@ -262,14 +383,16 @@ export const TABLE = {
   ],
 
   /**
-   * The totals rows span the first four columns (Part Number, Description,
-   * Quantity, Price) for the label and the last two columns (Vat Rate, Gross)
-   * for the monetary amount.
+   * The totals rows span the first five columns (No., Part Number, Description,
+   * Quantity, Price) for the label and the last two (VAT Rate, Gross) for the
+   * monetary amount, so the amounts sit directly under the Gross column they
+   * total. Five rather than four only because the No. column was added ahead of
+   * them; the split falls in the same place on the page as before.
    *
    * "BALANCE PAID" is the new template's wording; the previous one said
    * "AMOUNT PAID". Reproduced as supplied.
    */
-  totalsLabelSpan: 4,
+  totalsLabelSpan: 5,
   totalsAmountSpan: 2,
   totalsRows: ['TOTAL AMOUNT', 'BALANCE PAID', 'BALANCE DUE'] as const,
   legacyTotalsLabelSpan: 4,

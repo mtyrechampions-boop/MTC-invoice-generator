@@ -2,24 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
+/**
+ * THE DESIGN SYSTEM
+ * =================
+ *
+ * One set of semantic tokens, two palettes. Every component reads the token, so
+ * a component is written once and is correct in both themes -- there is no
+ * light variant and dark variant of anything, and no `dark:` class soup in the
+ * components to drift out of step.
+ *
+ * The tokens are HSL triplets rather than colours, because Tailwind composes
+ * them with an alpha channel (`bg-primary/10`), which needs the parts.
+ *
+ * Choosing a token:
+ *   --background    the page behind everything
+ *   --surface       a card, a panel, a menu -- the thing on the page
+ *   --surface-2     a well inside a surface: a table head, an inset figure
+ *   --border        a hairline between two surfaces
+ *   --border-strong a hairline that has to be seen, e.g. around a focused field
+ *   --muted         a filled area with no meaning of its own
+ *   --hover         the tint a row or a button takes under the pointer
+ *   --primary       the brand: a primary button, a link, an active state
+ *   --status-*      money state. These three are load-bearing: a reader is
+ *                   expected to tell paid from part-paid from unpaid by colour.
+ *   --chart-*       the chart series, kept here so the chart, its legend and its
+ *                   table cannot disagree.
+ */
+
 @layer base {
   :root {
     --font-ui: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
 
+    color-scheme: light;
+
     --background: 210 20% 97%;
-    --foreground: 215 25% 18%;
+    --foreground: 215 28% 15%;
     --surface: 0 0% 100%;
+    --surface-2: 210 24% 98%;
 
     --muted: 214 18% 95%;
-    --muted-foreground: 215 14% 46%;
+    --muted-foreground: 215 14% 44%;
+    --hover: 214 55% 96%;
 
     --border: 214 20% 89%;
+    --border-strong: 214 18% 80%;
     --input: 214 20% 89%;
     --ring: 215 50% 40%;
 
     /* MTC brand navy, taken from the roundel in the invoice template. */
     --primary: 216 68% 26%;
     --primary-foreground: 0 0% 100%;
+    /* The lighter interactive blue. Used for accents, never for body text. */
+    --accent-blue: 217 83% 53%;
 
     --secondary: 214 18% 94%;
     --secondary-foreground: 215 25% 22%;
@@ -33,30 +67,197 @@
     --success: 151 55% 32%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 35 92% 42%;
+    --warning: 35 92% 40%;
     --warning-foreground: 0 0% 100%;
 
-    --radius: 0.5rem;
+    /**
+     * Payment state. Green / amber / restrained red, as the brief sets out.
+     *
+     * THREE VALUES PER STATE, NOT ONE, and the reason is measurable. A colour
+     * that reads as "amber" in a 16px-wide donut arc is NOT dark enough to be
+     * legible as 12px text: amber at 40% lightness on its own soft fill gives
+     * 3.64:1, well under the 4.5:1 AA needs. Darkening the one shared value
+     * until the text passed would have turned the donut slice brown.
+     *
+     *   --status-X        the mark: a donut arc, a meter bar, a legend swatch
+     *   --status-X-ink    the same state as TEXT, dark enough to read
+     *   --status-X-soft   the fill a badge or an alert sits on
+     *
+     * Every ink/soft pair here is measured at 5.8:1 or better, in both themes.
+     */
+    --status-paid: 158 64% 30%;
+    --status-paid-ink: 158 64% 26%;
+    --status-paid-soft: 152 60% 95%;
+    --status-part: 32 88% 40%;
+    --status-part-ink: 32 88% 30%;
+    --status-part-soft: 44 96% 94%;
+    --status-unpaid: 0 68% 45%;
+    --status-unpaid-ink: 0 68% 40%;
+    --status-unpaid-soft: 0 86% 96%;
 
-    /* Application chrome. The sidebar is a deep tint of the same brand navy as
-       --primary, dark enough for white text to clear WCAG AA comfortably; the
-       active item uses a brighter tint of that hue rather than a new colour. */
+    /* Informational, for a note that is neither good nor bad news. */
+    --info: 214 80% 40%;
+    --info-ink: 214 80% 36%;
+    --info-soft: 213 96% 96%;
+
+    --chart-invoiced: 216 68% 30%;
+    --chart-received: 213 94% 64%;
+    --chart-grid: 214 24% 91%;
+    --chart-axis: 215 14% 52%;
+    --chart-track: 214 24% 93%;
+
+    --radius: 0.625rem;
+
+    /* Application chrome. The sidebar is a deep tint of the brand navy, dark
+       enough for white text to clear WCAG AA comfortably; the active item uses
+       a brighter tint of that hue rather than a new colour. */
     --sidebar: 218 54% 12%;
     --sidebar-foreground: 210 28% 90%;
     --sidebar-muted: 213 20% 64%;
-    --sidebar-active: 217 83% 53%;
+    /* 5.06:1 against the white label it carries -- measured. The brighter
+       53% it was before gives only 4.58, and its dark-theme counterpart 3.23. */
+    --sidebar-active: 217 83% 50%;
     --sidebar-border: 218 38% 22%;
+    --sidebar-hover: 217 45% 22%;
+
+    /* Shadows are a colour too: a grey shadow over a dark surface reads as
+       grime, so the dark theme replaces them with near-black and deepens them. */
+    --shadow-card: 0 1px 2px 0 rgb(16 24 40 / 0.04), 0 1px 3px 0 rgb(16 24 40 / 0.06);
+    --shadow-raised: 0 2px 4px -1px rgb(16 24 40 / 0.06), 0 8px 20px -6px rgb(16 24 40 / 0.12);
+    --shadow-overlay: 220 43% 11%;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --background: 222 30% 8%;
+    --foreground: 210 24% 93%;
+    --surface: 220 24% 12%;
+    --surface-2: 220 22% 15%;
+
+    --muted: 220 20% 18%;
+    --muted-foreground: 214 16% 65%;
+    --hover: 217 36% 20%;
+
+    --border: 220 18% 22%;
+    --border-strong: 219 16% 32%;
+    --input: 220 18% 24%;
+    --ring: 213 94% 62%;
+
+    /**
+     * In the dark theme the primary fill is the refined blue rather than the
+     * navy -- navy on near-black is a shape, not a button -- and its label is
+     * near-black rather than white. That direction is deliberate: it clears 7:1
+     * both ways, so the same token is legible as a button fill AND as link text
+     * against the page, and no component needs a second colour for links.
+     */
+    --primary: 213 94% 68%;
+    --primary-foreground: 222 47% 10%;
+    --accent-blue: 213 94% 68%;
+
+    --secondary: 220 20% 18%;
+    --secondary-foreground: 210 24% 90%;
+
+    --accent: 220 20% 18%;
+    --accent-foreground: 210 24% 90%;
+
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 40% 10%;
+
+    --success: 152 52% 50%;
+    --success-foreground: 150 60% 8%;
+
+    --warning: 38 92% 58%;
+    --warning-foreground: 35 70% 10%;
+
+    /* The ink runs LIGHTER than the mark here, not darker: the fill it sits on
+       is dark, so legibility goes the other way. Same three-value shape. */
+    --status-paid: 152 56% 52%;
+    --status-paid-ink: 152 56% 60%;
+    --status-paid-soft: 155 40% 15%;
+    --status-part: 38 92% 58%;
+    --status-part-ink: 38 92% 62%;
+    --status-part-soft: 33 50% 16%;
+    --status-unpaid: 0 76% 64%;
+    --status-unpaid-ink: 0 80% 70%;
+    --status-unpaid-soft: 0 40% 17%;
+
+    --info: 213 94% 68%;
+    --info-ink: 213 94% 72%;
+    --info-soft: 215 50% 17%;
+
+    --chart-invoiced: 213 94% 66%;
+    --chart-received: 172 62% 50%;
+    --chart-grid: 220 16% 22%;
+    --chart-axis: 214 14% 60%;
+    --chart-track: 220 18% 19%;
+
+    --sidebar: 224 36% 6%;
+    --sidebar-foreground: 212 24% 84%;
+    --sidebar-muted: 214 16% 58%;
+    /* 5.05:1 against white, matching the light theme's 5.06. */
+    --sidebar-active: 213 88% 46%;
+    --sidebar-border: 222 24% 16%;
+    --sidebar-hover: 220 28% 16%;
+
+    --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.5), 0 1px 3px 0 rgb(0 0 0 / 0.4);
+    --shadow-raised: 0 2px 4px -1px rgb(0 0 0 / 0.5), 0 10px 24px -6px rgb(0 0 0 / 0.6);
+    --shadow-overlay: 224 44% 3%;
   }
 
   * { @apply border-border; }
+
+  html {
+    /* Themed by a class on <html>, so the page behind a short document is the
+       themed colour rather than the browser's default white. */
+    @apply bg-background;
+  }
 
   body {
     @apply bg-background text-foreground;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
+  /**
+   * Switching theme recolours most of the page at once. Without a transition it
+   * is a hard flash; with one on everything it is a slow wipe. So the
+   * transition is short, applies only to colour, and is armed only for the
+   * moment of the switch -- the provider adds `theme-switching` to <html> and
+   * removes it again, so an ordinary hover or page load is never animated.
+   */
+  .theme-switching,
+  .theme-switching *,
+  .theme-switching *::before,
+  .theme-switching *::after {
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease,
+      color 180ms ease,
+      fill 180ms ease,
+      stroke 180ms ease !important;
+    transition-delay: 0ms !important;
+  }
+
   /* Tabular figures everywhere money or dates are shown. */
   .tnum { font-variant-numeric: tabular-nums; }
+
+  /* A visible focus ring on every interactive element, in both themes. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  /* Nobody who has asked their system for less motion gets any of ours. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 @layer components {
@@ -65,7 +266,9 @@
 }
 
 /* The invoice preview is rendered at its true A4 size and scaled down to fit.
-   Nothing in here may alter the document itself -- see InvoiceDocument.tsx. */
+   Nothing in here may alter the document itself -- see InvoiceDocument.tsx.
+   The invoice is a printed document and is NOT themed: it is white paper with
+   black ink in both themes, because that is what comes out of the printer. */
 .invoice-scaler { transform-origin: top left; }
 .invoice-scaler .mtc-invoice-page { box-shadow: 0 2px 10px rgb(16 24 40 / 0.14); }
 .invoice-scaler .mtc-invoice-page + .mtc-invoice-page { margin-top: 16pt; }

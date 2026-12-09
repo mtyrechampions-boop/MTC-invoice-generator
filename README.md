@@ -22,6 +22,10 @@ the CRM database.
 - **Live dashboard** aggregated in MongoDB and refreshed every 30 seconds: issued
   invoices, invoiced, paid and outstanding totals, payment-state and draft counts,
   12 months of monthly totals, recent invoices and recent activity.
+- **Light and dark themes**, chosen per person and remembered, or left to follow
+  the operating system. The theme is applied before the first paint, so there is
+  no flash of the wrong one, and it covers every page -- including native
+  controls, the charts and the status colours.
 - **Create and edit invoices**, with a dynamic line-item table (add, remove,
   edit, reorder) and server-calculated figures.
 - **Live preview** rendered by the same React component that produces the PDF, so
@@ -185,13 +189,31 @@ npm run seed:admin -- --reset-password --email you@example.com
 
 ```bash
 npm run typecheck          # tsc --noEmit
-npm run test               # 222 tests against a real in-process MongoDB replica set
+npm run test               # 458 tests against a real in-process MongoDB replica set
 npm run verify             # both of the above
-npm run build              # production build
+npm run build              # production build (declines while a dev server is open)
 npm run verify:template    # pixel-diff the rendered invoice against the Word original
+npm run verify:layout      # render every awkward invoice and check nothing is clipped
+npm run render:sample      # write a worked invoice to PNG and PDF, to look at
 npm run verify:responsive  # measure every page in Chromium at nine widths
+npm run verify:dashboard   # measure and photograph the dashboard in both themes
 node scripts/smoke.mjs     # start the built app end to end and exercise it
 ```
+
+`.next` belongs to `next dev`. A `next build` empties that directory and writes
+fresh chunk names into it; the dev server is never told, so it goes on serving
+markup that points at chunks which no longer exist. The browser 404s them and
+webpack throws `Cannot read properties of undefined (reading 'call')` from
+`options.factory`, having been asked for a module factory that the missing chunks
+never registered. A refresh does not cure it.
+
+Every verification script therefore builds into `.next-verify` instead, and
+`npm run build` — whose output has to land in `.next`, because that is what
+`npm run start` and Vercel read — declines to build at all while a server is
+reading that directory, naming the processes rather than killing them. To build
+anyway without disturbing the server, give it a directory of its own:
+`NEXT_DIST_DIR=.next-verify npm run build`. `npm run verify:css` reproduces the
+fault and proves the separation.
 
 Read-only reports and one-off maintenance, all against the configured database:
 
@@ -209,10 +231,25 @@ transactions behave as they do on Atlas, and drives the real route handlers —
 including their permission checks — rather than a reimplementation of them.
 
 `npm run verify:template` renders the invoice at 300 dpi and compares it with a
-committed rasterisation of the original Word document. It currently reports a
-**3.078 % pixel difference**, which on inspection is antialiasing on glyph
-outlines plus the `£0.00` figures the blank template does not carry. Every
-measured element sits within **±0.7 pt (0.25 mm)** of the original.
+committed rasterisation of the original Word document. It reports an **8.46 %
+pixel difference**, and all of it is deliberate: the current template no longer
+reproduces the Word original. It numbers its item rows, writes its labels out in
+full, prints the pound sign on item figures, pitches the letterhead evenly so
+that a VAT-registered business's tenth line does not print over the items table,
+and lets the two ruled boxes grow to hold a long customer name or address. Every
+departure is listed in `docs/TEMPLATE-AUDIT.md` section 8. The check still
+measures the **pre-VAT** template faithfully, which is the one an already-issued
+invoice re-renders through, and is otherwise a record of how far the current
+template has moved.
+
+`npm run verify:layout` is the check for the current template. It renders
+thirteen invoices — a minimal one, the worked example, the widest figures the
+columns can hold, an absurdly long customer and vehicle, a word longer than its
+column, two / five / ten items with and without wrapping descriptions, a
+three-page one, and one issued under the pre-VAT rule — in both of the faces the
+document can be set in, and asserts in a real browser that no text is clipped by
+a box, no two blocks are printed over each other, no row overflows the items
+area and the table never reaches the footer. Last run: **26/26 cases clean**.
 
 `npm run verify:cloudinary` is the one check that talks to a third party. It
 builds a one-page test PDF, uploads it through the same function a finalised
@@ -234,6 +271,26 @@ This is deliberately a measurement rather than a code review: whether a page is
 responsive is not something that can be established by reading Tailwind classes,
 and the two layout bugs it found (the A4 preview and the 840 px item table each
 stretching their column) both type-checked and built cleanly.
+
+`npm run verify:dashboard` is the same idea applied to the theme and to the
+figures. It seeds a realistic set of invoices in a throwaway database, then for
+every signed-in page, in **both themes**, at **1440, 820 and 390 px**, it checks
+that the theme actually applied (the class, the `color-scheme`, and the painted
+background), that nothing overflows, that no text drops below 11 px, and that
+**every foreground/background pair clears WCAG AA contrast** -- around 130 text
+pairs on the dashboard alone. It then compares the four KPI tiles and the status
+legend against what `/api/dashboard` actually returned, to the penny; drives the
+period filter; switches the chart to its table view and checks the numbers
+match; opens and closes the mobile drawer; forces a failed refresh to prove the
+dashboard keeps its last figures and says so; and holds the page request open to
+photograph the real loading skeleton. Screenshots go to `.dashboard-shots/`. It
+currently reports **112 checks, all passing, 50 screenshots**.
+
+Three defects in the redesign were found this way rather than by eye: a 10 px
+sidebar label, white-on-blue at 3.25:1 on the active navigation item in the dark
+theme, and an amber that was legible as a donut arc but not as badge text at
+3.64:1. The last of those is why the status tokens are split three ways -- a
+mark, an ink and a fill -- in `globals.css`.
 
 To regenerate the reference image (needs Windows and Word):
 
@@ -260,6 +317,15 @@ src/
     ui/index.tsx                        Client primitives ('use client')
     ui/variants.ts                      Style variants - NOT a client module, so a
                                         Server Component can call them
+    theme/ThemeProvider.tsx             Holds the theme, keeps <html> in step
+    theme/ThemeToggle.tsx               The switch, and the light/dark/system menu
+    dashboard/DashboardLive.tsx         Polling, state, and the page's composition
+    dashboard/DashboardHeader.tsx       Greeting, next number, action, period
+    dashboard/FinancialStatCard.tsx     One KPI tile
+    dashboard/DashboardDateFilter.tsx   The period segmented control
+    dashboard/MonthlyInvoicingCard.tsx  The bar chart and its table view
+    dashboard/InvoiceStatusCard.tsx     The donut and its legend
+    dashboard/charts.tsx                Hand-drawn SVG; every colour a token
   features/
     calculations/engine.ts              THE ONLY place money arithmetic happens
     invoice/
@@ -278,6 +344,7 @@ src/
     gridfs.ts      PDF storage
     pdf.tsx        Chromium rendering
     money.ts       Decimal arithmetic, pence
+    theme.ts       Theme names and the inline no-flash boot script
     validation.ts  Zod schemas - the request boundary
     api.ts         Route wrapper and safe error mapping
 docs/
@@ -285,6 +352,7 @@ docs/
   OPEN-QUESTIONS.md    The four things that need a decision
 scripts/
   seed-admin.ts            First administrator / password recovery
+  dashboard-shots.mjs      Theme, contrast and KPI verification + screenshots
   verify-template.ts       Pixel-diff harness
   make-reference.ps1       Regenerate the Word reference image
   smoke.mjs                End-to-end run of the built application
@@ -345,7 +413,24 @@ two copies of it.
 grouped bar chart and a donut, so there is no charting library: no dependency, no
 bundle, and no defaults to fight. Every figure they plot is also present as text
 in a legend or a table, so the charts are a summary rather than the only way to
-read the data.
+read the data -- and every colour in them is a theme token, so a chart is never
+a navy smudge on a near-black card.
+
+**One component, two themes -- never two components.** `globals.css` holds one
+set of semantic tokens with two sets of values, and every component reads the
+token. There is no light variant and dark variant of anything to drift apart.
+The payment states carry three values each rather than one (`--status-part`,
+`--status-part-ink`, `--status-part-soft`) because a colour that reads as amber
+in a 16 px donut arc is measurably too light to be legible as 12 px text.
+
+**The theme is on `<html>` before the first paint.** A small inline script in
+the root layout reads the stored choice and sets the class synchronously; the
+React provider adopts whatever it decided. A provider that applied the theme in
+an effect would paint the light theme first and correct it after -- the white
+flash. `scripts/dashboard-shots.mjs` asserts the class is present at document
+commit, so that cannot regress silently. The invoice document itself is **not**
+themed: it is white paper with black ink in both, because that is what comes out
+of the printer.
 
 **An issued PDF is stored twice, and never regenerated.** Cloudinary is the
 primary store; GridFS, in the same database as the invoice, is the second copy.

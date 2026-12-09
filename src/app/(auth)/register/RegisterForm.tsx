@@ -152,7 +152,7 @@ export function RegisterForm() {
                   <li
                     key={rule.label}
                     className={`flex items-center gap-1.5 text-xs ${
-                      met ? 'text-emerald-700' : 'text-muted-foreground'
+                      met ? 'text-status-paid-ink' : 'text-muted-foreground'
                     }`}
                   >
                     {met ? (

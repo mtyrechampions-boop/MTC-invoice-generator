@@ -32,9 +32,9 @@ export const buttonVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-card',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
-        outline: 'border border-input bg-surface hover:bg-muted text-foreground',
+        outline: 'border border-input bg-surface text-foreground hover:bg-hover hover:border-border-strong',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        ghost: 'hover:bg-muted text-foreground',
+        ghost: 'text-foreground hover:bg-hover',
         link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {
@@ -54,12 +54,17 @@ export const badgeVariants = cva(
   'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
   {
     variants: {
+      /**
+       * Tokens, not palette literals, so a badge is legible on a dark card as
+       * well as a white one -- and so the Paid / Part paid / Outstanding badge
+       * matches the same state's slice in the dashboard's status donut.
+       */
       tone: {
         neutral: 'bg-muted text-muted-foreground ring-border',
-        success: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
-        warning: 'bg-amber-50 text-amber-800 ring-amber-200',
-        danger: 'bg-red-50 text-red-800 ring-red-200',
-        info: 'bg-blue-50 text-blue-800 ring-blue-200',
+        success: 'bg-status-paid-soft text-status-paid-ink ring-status-paid/25',
+        warning: 'bg-status-part-soft text-status-part-ink ring-status-part/25',
+        danger: 'bg-status-unpaid-soft text-status-unpaid-ink ring-status-unpaid/25',
+        info: 'bg-info-soft text-info-ink ring-info/25',
       },
     },
     defaultVariants: { tone: 'neutral' },
