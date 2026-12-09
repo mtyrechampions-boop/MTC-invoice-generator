@@ -437,6 +437,8 @@ function RuledBox({
 interface BoxRow {
   label: string;
   value: string;
+  /** Keep the value's own line breaks, as a typed address needs. */
+  preserveLines?: boolean;
 }
 
 interface PlacedRow extends BoxRow {
@@ -524,7 +526,16 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
         top={RIGHT_COLUMN.legacyVehicleBoxTop}
         height={RIGHT_COLUMN.legacyVehicleBoxHeight}
       >
-        {rows.map(([label, value], i) => (
+        {/*
+          * A line with nothing to say is left off, caption and all.
+          *
+          * The position still comes from the row's index, not from how many
+          * rows survived, so a line that IS filled in prints exactly where it
+          * always printed -- an invoice issued under this template re-renders
+          * unchanged.
+          */}
+        {rows.map(([label, value], i) =>
+          value.trim() === '' ? null : (
           <TextBlock
             key={label}
             left={RIGHT_COLUMN.boxPaddingX}
@@ -536,7 +547,8 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
           >
             <Labelled label={label} value={value} />
           </TextBlock>
-        ))}
+          ),
+        )}
       </RuledBox>
     );
   }
@@ -552,11 +564,21 @@ function VehicleBox({ model }: { model: InvoiceRenderModel }) {
    * together with vehicleBoxMaxBottom keeps the box clear of the DELIVER TO
    * caption beneath it whatever is typed.
    */
+  /**
+   * A blank registration or model contributes nothing -- not even its caption.
+   *
+   * Both are optional, so either can be empty, and a bold "REGISTRATION NO.:"
+   * with nothing after it is not something to put on a customer's invoice.
+   * Dropping the row before the box is measured also keeps whatever remains at
+   * the top of the box instead of leaving a gap where the other would have
+   * been, and the box holds its template height because layoutRuledBox never
+   * returns less than minHeight.
+   */
   const layout = layoutRuledBox(
     [
       { label: LABELS.modern.registrationNumber, value: model.vehicle.registrationNumber },
       { label: LABELS.modern.vehicleModel, value: model.vehicle.vehicleModel },
-    ],
+    ].filter((row) => row.value.trim() !== ''),
     RIGHT_COLUMN.vehicleFirstLineInkTop,
     RIGHT_COLUMN.vehicleRowGap,
     RIGHT_COLUMN.vehicleBoxHeight,
@@ -591,26 +613,38 @@ function DeliverToBox({ model }: { model: InvoiceRenderModel }) {
         top={RIGHT_COLUMN.legacyDeliverBoxTop}
         height={RIGHT_COLUMN.legacyDeliverBoxHeight}
       >
-        <TextBlock
-          left={RIGHT_COLUMN.boxPaddingX}
-          inkTop={RIGHT_COLUMN.deliverNameInkTop}
-          fontSize={RIGHT_COLUMN.labelFontSize}
-          right={RIGHT_COLUMN.boxPaddingX}
-          nowrap
-          style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
-        >
-          <Labelled label={LABELS.legacy.customerName} value={model.customer.name} />
-        </TextBlock>
-        <TextBlock
-          left={RIGHT_COLUMN.boxPaddingX}
-          inkTop={RIGHT_COLUMN.deliverAddressInkTop}
-          fontSize={RIGHT_COLUMN.addressFontSize}
-          right={RIGHT_COLUMN.boxPaddingX}
-          style={{ lineHeight: 1.25, overflow: 'hidden' }}
-        >
-          <span style={{ fontWeight: 700 }}>{LABELS.legacy.customerAddress}</span>{' '}
-          <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{model.customer.address}</span>
-        </TextBlock>
+        {/*
+          * Either block is left off entirely when it is blank, caption and all.
+          * Both inkTops are fixed by the template, so the one that remains does
+          * not move and an invoice issued under this template re-renders
+          * unchanged.
+          */}
+        {model.customer.name.trim() === '' ? null : (
+          <TextBlock
+            left={RIGHT_COLUMN.boxPaddingX}
+            inkTop={RIGHT_COLUMN.deliverNameInkTop}
+            fontSize={RIGHT_COLUMN.labelFontSize}
+            right={RIGHT_COLUMN.boxPaddingX}
+            nowrap
+            style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            <Labelled label={LABELS.legacy.customerName} value={model.customer.name} />
+          </TextBlock>
+        )}
+        {model.customer.address.trim() === '' ? null : (
+          <TextBlock
+            left={RIGHT_COLUMN.boxPaddingX}
+            inkTop={RIGHT_COLUMN.deliverAddressInkTop}
+            fontSize={RIGHT_COLUMN.addressFontSize}
+            right={RIGHT_COLUMN.boxPaddingX}
+            style={{ lineHeight: 1.25, overflow: 'hidden' }}
+          >
+            <span style={{ fontWeight: 700 }}>{LABELS.legacy.customerAddress}</span>{' '}
+            <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>
+              {model.customer.address}
+            </span>
+          </TextBlock>
+        )}
       </RuledBox>
     );
   }
@@ -626,41 +660,51 @@ function DeliverToBox({ model }: { model: InvoiceRenderModel }) {
    * customer manages to exceed even that the type steps down before the box is
    * clamped at deliverBoxMaxBottom, which keeps it clear of the items table.
    */
+  /**
+   * A blank name or address contributes nothing -- not even its caption.
+   *
+   * Both are optional, so either can be empty, and a bold "NAME:" with nothing
+   * after it is not something to put on a customer's invoice. Dropping the row
+   * before the box is measured also keeps whatever remains at the top of the
+   * box instead of leaving a gap where the other would have been.
+   */
   const layout = layoutRuledBox(
     [
       { label: LABELS.modern.customerName, value: model.customer.name },
-      { label: LABELS.modern.customerAddress, value: model.customer.address },
-    ],
+      {
+        label: LABELS.modern.customerAddress,
+        value: model.customer.address,
+        preserveLines: true,
+      },
+    ].filter((row) => row.value.trim() !== ''),
     RIGHT_COLUMN.deliverNameInkTop,
     RIGHT_COLUMN.deliverGroupGap,
     RIGHT_COLUMN.deliverBoxHeight,
     RIGHT_COLUMN.deliverBoxMaxBottom - RIGHT_COLUMN.deliverBoxTop,
   );
-  const [name, address] = layout.rows as [PlacedRow, PlacedRow];
 
   return (
     <RuledBox top={RIGHT_COLUMN.deliverBoxTop} height={layout.height}>
-      <TextBlock
-        left={RIGHT_COLUMN.boxPaddingX}
-        inkTop={name.inkTop}
-        fontSize={layout.fontSize}
-        right={RIGHT_COLUMN.boxPaddingX}
-        lineHeightPt={layout.lineHeight}
-        style={{ overflowWrap: 'break-word' }}
-      >
-        <Labelled label={name.label} value={name.value} />
-      </TextBlock>
-      <TextBlock
-        left={RIGHT_COLUMN.boxPaddingX}
-        inkTop={address.inkTop}
-        fontSize={layout.fontSize}
-        right={RIGHT_COLUMN.boxPaddingX}
-        lineHeightPt={layout.lineHeight}
-        style={{ overflowWrap: 'break-word' }}
-      >
-        <span style={{ fontWeight: 700 }}>{address.label}</span>{' '}
-        <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{address.value}</span>
-      </TextBlock>
+      {layout.rows.map((row) => (
+        <TextBlock
+          key={row.label}
+          left={RIGHT_COLUMN.boxPaddingX}
+          inkTop={row.inkTop}
+          fontSize={layout.fontSize}
+          right={RIGHT_COLUMN.boxPaddingX}
+          lineHeightPt={layout.lineHeight}
+          style={{ overflowWrap: 'break-word' }}
+        >
+          {row.preserveLines ? (
+            <>
+              <span style={{ fontWeight: 700 }}>{row.label}</span>{' '}
+              <span style={{ fontWeight: 400, whiteSpace: 'pre-wrap' }}>{row.value}</span>
+            </>
+          ) : (
+            <Labelled label={row.label} value={row.value} />
+          )}
+        </TextBlock>
+      ))}
     </RuledBox>
   );
 }

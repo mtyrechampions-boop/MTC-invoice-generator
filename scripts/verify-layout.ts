@@ -197,6 +197,46 @@ function cases(): Case[] {
         items: [line('TYRE-205', '205/55R16 budget tyre', '4', 5_500, 0)],
       }),
     },
+    /**
+     * All five optional details blank, on both templates.
+     *
+     * Registration number, vehicle model, colour, customer name and customer
+     * address are optional at every stage, so this is an invoice the business
+     * can really issue -- work with no vehicle to quote and no address to
+     * deliver to. The boxes keep their template height and print no caption
+     * they have nothing to follow, and these cases are here so that stays true.
+     */
+    {
+      name: 'every optional vehicle and customer detail blank',
+      model: model({
+        vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
+        customer: { name: '', address: '' },
+      }),
+    },
+    {
+      name: 'every optional detail blank, pre-VAT template',
+      model: model({
+        calculationRuleId: 'gross-equals-value',
+        showsVat: false,
+        vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
+        customer: { name: '', address: '' },
+        items: [line('TYRE-205', '205/55R16 budget tyre', '4', 5_500, 0)],
+      }),
+    },
+    {
+      name: 'only a registration number, everything else blank',
+      model: model({
+        vehicle: { registrationNumber: 'HV22 0ZJ', vehicleModel: '', colour: '' },
+        customer: { name: '', address: '' },
+      }),
+    },
+    {
+      name: 'an address but no customer name',
+      model: model({
+        vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
+        customer: { name: '', address: '1 Example Street\nAldershot\nGU11 1AA' },
+      }),
+    },
   ];
 }
 

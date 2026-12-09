@@ -306,7 +306,18 @@ describe('finalising', () => {
     expect(res.status).toBe(422);
   });
 
-  it('requires a customer name, address and registration', async () => {
+  /**
+   * This used to assert the opposite: that a blank customer name, address or
+   * registration number refused finalisation with a 422.
+   *
+   * The business asked for all five vehicle and customer fields to be optional,
+   * because it bills work where there is no registration to quote and no
+   * address to deliver to, and the old rule stopped those jobs from being
+   * invoiced at all. So the expectation is inverted rather than deleted, and it
+   * stays here beside the gates that did not change. The field-by-field cases
+   * and the PDF are covered in tests/invoice-optional-details.test.ts.
+   */
+  it('does NOT require a customer name, address or registration', async () => {
     await confirmCalculationRule();
     await signInAs();
     const created = await createInvoice(jsonRequest('/api/invoices', draftPayload()));
@@ -314,15 +325,22 @@ describe('finalising', () => {
 
     const res = await finaliseRoute(
       jsonRequest(`/api/invoices/${id}/finalise`, {
-        ...draftPayload({ customer: { name: '', address: '' } }),
+        ...draftPayload({
+          vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
+          customer: { name: '', address: '' },
+        }),
         confirmed: true,
       }),
       ctx({ id }),
     );
-    expect(res.status).toBe(422);
-    const body = await readJson<{ fields: Record<string, string> }>(res);
-    expect(body.fields['customer.name']).toBeTruthy();
-  });
+    expect(res.status).toBe(200);
+
+    const invoice = await Invoice.findById(id).lean();
+    expect(invoice!.status).toBe('finalised');
+    expect(typeof invoice!.invoiceNumber).toBe('number');
+    expect(invoice!.customerDetails!.name).toBe('');
+    expect(invoice!.vehicleDetails!.registrationNumber).toBe('');
+  }, 60_000);
 
   it('requires at least one line, each with a part number or a description', async () => {
     await confirmCalculationRule();

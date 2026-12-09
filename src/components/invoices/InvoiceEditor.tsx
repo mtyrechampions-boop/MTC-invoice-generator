@@ -406,9 +406,15 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     }
     if (calcError) reasons.push('The figures could not be calculated.');
     if (!invoiceDate.trim()) reasons.push('Enter the invoice date.');
-    if (!customer.name.trim()) reasons.push('Enter the customer name.');
-    if (!customer.address.trim()) reasons.push('Enter the customer address.');
-    if (!vehicle.registrationNumber.trim()) reasons.push('Enter the vehicle registration number.');
+    /**
+     * Nothing about the vehicle or the customer blocks issuing.
+     *
+     * Registration number, vehicle model, colour, customer name and customer
+     * address are all optional, in the editor and in invoiceFinaliseSchema
+     * alike, so an invoice can be issued for work with no vehicle to quote and
+     * no address to deliver to. They are saved and printed whenever they are
+     * filled in; they are simply not conditions.
+     */
 
     const usable = items.filter(
       (i) => i.partNumber.trim() !== '' || i.description.trim() !== '',
@@ -462,8 +468,6 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     initial.ruleConfirmed,
     calcError,
     invoiceDate,
-    customer,
-    vehicle.registrationNumber,
     items,
     amountPaid,
     showsVat,

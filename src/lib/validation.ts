@@ -182,19 +182,23 @@ export const invoiceDraftSchema = z.object({
 export type InvoiceDraftInput = z.infer<typeof invoiceDraftSchema>;
 
 /**
- * Finalisation requires the things a draft may legitimately leave blank.
- * These are the fields a customer-facing invoice cannot be issued without.
+ * Finalisation adds what an issued invoice cannot do without.
+ *
+ * Vehicle and customer details are NOT among them. Registration number,
+ * vehicle model, colour, customer name and customer address are optional at
+ * every stage, and this schema inherits all five from invoiceDraftSchema
+ * unchanged: the business bills work where there is no registration to quote
+ * and no delivery address to print, and a schema that refused those invoices
+ * stopped real jobs from being billed. Each is still stored, still editable
+ * and still printed whenever it is given -- see VehicleBox and DeliverToBox,
+ * which omit only the caption they would otherwise print with nothing after
+ * it.
+ *
+ * What stays required is what the arithmetic and the audit trail need: a date,
+ * at least one identifiable line, and the employee's confirmation of the
+ * figures.
  */
 export const invoiceFinaliseSchema = invoiceDraftSchema.extend({
-  customer: z.object({
-    name: nonEmpty(200, 'Customer name'),
-    address: nonEmpty(600, 'Customer address'),
-  }),
-  vehicle: z.object({
-    registrationNumber: nonEmpty(20, 'Registration number'),
-    vehicleModel: optionalText(120),
-    colour: optionalText(60),
-  }),
   items: z
     .array(invoiceItemSchema)
     .min(1, 'An invoice must have at least one item.')

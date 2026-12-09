@@ -99,6 +99,14 @@ async function main(): Promise<void> {
   const outDir = path.resolve(arg('out', 'tests/output/sample'));
   const legacy = process.argv.includes('--legacy');
   const long = process.argv.includes('--long');
+  /**
+   * --blank: every optional vehicle and customer detail empty.
+   *
+   * All five are optional, so this is an invoice the business can really issue.
+   * It is here to be looked at: the two ruled boxes should keep their height and
+   * print no caption they have nothing to follow.
+   */
+  const blank = process.argv.includes('--blank');
   await mkdir(outDir, { recursive: true });
 
   const count = Number(arg('items', '0'));
@@ -121,7 +129,13 @@ async function main(): Promise<void> {
           ),
         )
       : sampleItems();
-  const model = sampleInvoice(!legacy, items);
+  const model = blank
+    ? {
+        ...sampleInvoice(!legacy, items),
+        vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
+        customer: { name: '', address: '' },
+      }
+    : sampleInvoice(!legacy, items);
   const html = await renderInvoiceHtml(model);
   await writeFile(path.join(outDir, 'invoice.html'), html, 'utf8');
 
