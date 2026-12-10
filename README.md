@@ -313,6 +313,11 @@ src/
       settings/password, users
     middleware.ts                       Preliminary redirects only, never a control
     api/                                Route handlers; each re-checks permissions
+    favicon.ico, icon.png,              The browser icons, by Next file convention,
+    apple-icon.png                      so no metadata declares them. Generated from
+                                        public/assets/mtc-logo.png (162x162): the ICO
+                                        carries 16, 32 and 48. Regenerate with sharp
+                                        from that same file if the mark ever changes.
   components/                           UI primitives, invoice table, editor, preview
     ui/index.tsx                        Client primitives ('use client')
     ui/variants.ts                      Style variants - NOT a client module, so a
