@@ -11,6 +11,8 @@ import {
   FileClock,
   Settings,
   Users,
+  Users2,
+  Mail,
   LogOut,
   Menu,
   X,
@@ -20,12 +22,21 @@ import {
 import { cn } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import type { SessionUser } from '@/lib/auth';
+import { appPath } from '@/lib/base-path';
 
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: false },
   { href: '/dashboard/invoices/new', label: 'Create Invoice', icon: FilePlus2, adminOnly: false },
   { href: '/dashboard/history', label: 'Invoice History', icon: History, adminOnly: false },
+  { href: '/dashboard/customers', label: 'Customers', icon: Users2, adminOnly: false },
   { href: '/dashboard/drafts', label: 'Draft Invoices', icon: FileClock, adminOnly: false },
+  /**
+   * Beside the invoice items, because that is what it is about: every row in
+   * it is an invoice that was sent to somebody. Open to both roles, like
+   * downloading an invoice, since the permission it needs is the one that
+   * governs sending -- see invoice:email.
+   */
+  { href: '/dashboard/email-center', label: 'Email Center', icon: Mail, adminOnly: false },
   { href: '/dashboard/settings', label: 'Settings', icon: Settings, adminOnly: false },
   { href: '/dashboard/users', label: 'Users', icon: Users, adminOnly: true },
 ];
@@ -97,7 +108,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
 
   async function signOut() {
     setSigningOut(true);
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await fetch(appPath('/api/auth/logout'), { method: 'POST' });
     router.replace('/login');
     router.refresh();
   }
@@ -115,8 +126,21 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
       />
 
       <div className="relative flex items-center gap-3 px-5 pb-5 pt-5">
+        {/*
+          The brand mark is served as a plain static file, not through the Next
+          image optimiser.
+
+          It is a fixed 128px asset shown at 24-28px, so the optimiser saves a
+          few kilobytes at the cost of a dynamic round trip to
+          /_next/image?url=... on every cold load. That request is one more
+          thing that can fail, and when it does the mark simply vanishes: the
+          image is decorative (alt=""), because the company name sits next to
+          it, so a failed load leaves a blank white tile with nothing to
+          explain it. A static path has no such failure mode, and the browser
+          caches it like any other asset.
+        */}
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-white/20">
-          <Image src="/assets/mtc-logo.png" alt="" width={28} height={28} />
+          <Image src={appPath('/assets/mtc-logo-128.png')} alt="" width={28} height={28} unoptimized />
         </span>
         <div className="min-w-0 leading-tight">
           <p className="truncate text-sm font-semibold tracking-tight text-white">
@@ -276,7 +300,14 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           >
             <Menu className="h-5 w-5" />
           </button>
-          <Image src="/assets/mtc-logo.png" alt="" width={24} height={24} className="shrink-0" />
+          <Image
+            src={appPath('/assets/mtc-logo-128.png')}
+            alt=""
+            width={24}
+            height={24}
+            className="shrink-0"
+            unoptimized
+          />
           <p className="min-w-0 truncate text-sm font-semibold">{current}</p>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <ThemeToggle />

@@ -1,3 +1,4 @@
+import type { EmailDeliveryStatus } from '@/lib/email/status';
 import type { CalculationRuleId } from '@/features/calculations/engine';
 
 /** The company details printed on an invoice. */
@@ -84,6 +85,18 @@ export interface InvoiceListRow {
   status: 'draft' | 'finalised' | 'void';
   createdAtISO: string;
   hasPdf: boolean;
+  /**
+   * The e-mail address this invoice carries, and the status of its most
+   * recent delivery attempt if there has been one.
+   *
+   * Two fields rather than one, because the table has to tell apart three
+   * states a single value would blur: an invoice that was never meant to be
+   * e-mailed (no address at all), one that has an address and has not been
+   * sent, and one that has been attempted. The first is the ordinary case
+   * for most of this business's work and must not be drawn as a problem.
+   */
+  customerEmail: string;
+  emailStatus: EmailDeliveryStatus | null;
   createdByName: string;
   createdById: string;
   /** Last change, which is what matters on a draft someone is still working on. */

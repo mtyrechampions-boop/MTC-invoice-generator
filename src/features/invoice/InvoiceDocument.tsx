@@ -19,6 +19,7 @@ import { fitFontSize, wrappedLines, type TextRun } from './text-metrics';
 import type { InvoiceRenderModel } from './types';
 import { formatAmount, formatGBP } from '@/lib/money';
 import { formatInvoiceDate } from '@/lib/utils';
+import { appPath } from '@/lib/base-path';
 
 /**
  * THE invoice template.
@@ -358,7 +359,7 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
   return (
     <>
       <img
-        src={company.logoPath}
+        src={appPath(company.logoPath)}
         alt="Mobile Tyre Champions"
         style={{
           position: 'absolute',
@@ -1079,7 +1080,7 @@ export function InvoicePageView({
       }}
     >
       {/* Word puts the watermark in the page header, so it appears on every page. */}
-      <Watermark src={model.company.watermarkPath} />
+      <Watermark src={appPath(model.company.watermarkPath)} />
 
       {page.isFirstPage ? (
         <>

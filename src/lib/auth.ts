@@ -7,6 +7,7 @@ import { Session, LocalSession } from '@/models/Session';
 import { User, type UserRole } from '@/models/User';
 import { LoginAttempt } from '@/models/LoginAttempt';
 import { SESSION_COOKIE } from '@/lib/request-headers';
+import { BASE_PATH } from '@/lib/base-path';
 import {
   assertProductionWritesAllowed,
   isLocalDevTargetingProduction,
@@ -165,7 +166,20 @@ export async function createSession(
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
-    path: '/',
+    /**
+     * Scoped to where the application actually lives, not to the whole site.
+     *
+     * This application is served at mobiletyrechampions.com/invoice, a domain
+     * it shares with the public marketing site. A cookie on '/' would be sent
+     * with every request to that domain -- every marketing page, and every
+     * request to the site's own proxy routes, one of which forwards the
+     * incoming Cookie header verbatim to a third-party deployment. The session
+     * token has no business on any of those requests.
+     *
+     * BASE_PATH is '' in development and when the application is served at a
+     * domain root, where '/' is correct and is what this becomes.
+     */
+    path: BASE_PATH || '/',
     expires: expiresAt,
   });
 }
@@ -226,7 +240,12 @@ export async function destroySession(): Promise<void> {
       { $set: { revokedAt: new Date(), revokedReason: 'logout' } },
     );
   }
-  store.delete(SESSION_COOKIE);
+  /**
+   * Deleted with the same path it was set with. A cookie is identified by name
+   * AND path: a delete on '/' would leave a cookie scoped to BASE_PATH sitting
+   * in the browser, and the session would look signed in until it expired.
+   */
+  store.delete({ name: SESSION_COOKIE, path: BASE_PATH || '/' });
 }
 
 /**

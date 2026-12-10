@@ -6,6 +6,7 @@ import { isRegistrationOpen } from '@/lib/registration';
 import { LoginForm } from './LoginForm';
 import { Alert } from '@/components/ui';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
+import { appPath } from '@/lib/base-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,11 +41,12 @@ export default async function LoginPage({
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           <Image
-            src="/assets/mtc-logo.png"
+            src={appPath('/assets/mtc-logo-128.png')}
             alt="Mobile Tyre Champions"
             width={64}
             height={64}
             priority
+            unoptimized
           />
           <h1 className="mt-4 text-lg font-semibold tracking-tight">MTC Invoice Generator</h1>
           <p className="text-sm text-muted-foreground">Mobile Tyre Champions</p>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   Button, Card, CardContent, CardFooter, Input, Label, FieldError, Alert,
 } from '@/components/ui';
+import { appPath } from '@/lib/base-path';
 
 const RULES = [
   'At least 12 characters',
@@ -35,7 +36,7 @@ export function ChangePasswordForm({ mustChange }: { mustChange: boolean }) {
 
     setBusy(true);
     try {
-      const res = await fetch('/api/auth/change-password', {
+      const res = await fetch(appPath('/api/auth/change-password'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ currentPassword, newPassword }),

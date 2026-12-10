@@ -12,9 +12,16 @@ import {
 } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
 import { InvoicePreview } from './InvoicePreview';
+import {
+  CustomerPicker,
+  type PickedCustomer,
+  type PickedVehicle,
+  type PickerValue,
+} from './CustomerPicker';
 import { formatGBP } from '@/lib/money';
 import type { CompanyDetails, InvoiceRenderModel } from '@/features/invoice/types';
 import type { CalculationRule } from '@/features/calculations/engine';
+import { appPath } from '@/lib/base-path';
 
 export interface EditorItem {
   key: string;
@@ -40,7 +47,13 @@ export interface EditorInitial {
   status: 'draft' | 'finalised' | 'void';
   invoiceDate: string;
   vehicle: { registrationNumber: string; vehicleModel: string; colour: string };
-  customer: { name: string; address: string };
+  customer: { name: string; address: string; email: string };
+  /**
+   * The saved customer and vehicle this invoice was prepared from, when one was
+   * chosen. Restored when a draft is reopened, so the selection survives a save
+   * rather than silently reverting to freehand.
+   */
+  link?: PickerValue;
   items: EditorItem[];
   amountPaid: string;
   company: CompanyDetails;
@@ -141,6 +154,9 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const [invoiceDate, setInvoiceDate] = React.useState(initial.invoiceDate);
   const [vehicle, setVehicle] = React.useState(initial.vehicle);
   const [customer, setCustomer] = React.useState(initial.customer);
+  const [link, setLink] = React.useState<PickerValue>(
+    initial.link ?? { customerId: null, vehicleId: null, customerName: '' },
+  );
   const [items, setItems] = React.useState<EditorItem[]>(
     initial.items.length ? initial.items : [emptyItem()],
   );
@@ -193,8 +209,12 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       // Sent as typed, with no rate beside it. The server subtracts it from
       // the total; it is never an input to a VAT calculation.
       amountPaid,
+      // Where the details above were copied from, if anywhere. Sent beside
+      // them, never instead of them.
+      customerId: link.customerId,
+      vehicleId: link.vehicleId,
     }),
-    [invoiceDate, vehicle, customer, items, amountPaid, grossIsManual, showsVat],
+    [invoiceDate, vehicle, customer, items, amountPaid, grossIsManual, showsVat, link],
   );
 
   // --- Live figures -------------------------------------------------------
@@ -204,7 +224,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch('/api/invoices/calculate', {
+        const res = await fetch(appPath('/api/invoices/calculate'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -239,6 +259,58 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   }, [dirty]);
 
   const touch = () => setDirty(true);
+
+  /**
+   * Picking a saved customer copies their details onto this invoice.
+   *
+   * It copies and does not bind: every field stays editable afterwards, and a
+   * correction made here never travels back to the saved record. The address is
+   * only written when the record actually has one, so choosing a customer whose
+   * address was never filled in cannot wipe an address already typed on the
+   * invoice.
+   *
+   * Any vehicle already chosen is dropped, because it belonged to the previous
+   * customer. The registration, model and colour already typed are deliberately
+   * left alone -- they describe the van the work was done on, and the user may
+   * well have typed them before reaching for the customer list.
+   */
+  function pickCustomer(picked: PickedCustomer) {
+    setCustomer({
+      name: picked.name || customer.name,
+      address: picked.address || customer.address,
+      // Same rule as the address: only written when the record actually has
+      // one, so picking a customer with no e-mail cannot wipe an address
+      // already typed on this invoice -- and, because the presence of an
+      // e-mail is what triggers automatic delivery, cannot silently stop an
+      // invoice being sent either.
+      email: picked.email || customer.email,
+    });
+    setLink({ customerId: picked.id, vehicleId: null, customerName: picked.name });
+    touch();
+  }
+
+  function pickVehicle(picked: PickedVehicle) {
+    setVehicle({
+      registrationNumber: picked.registrationNumber || vehicle.registrationNumber,
+      vehicleModel: picked.vehicleModel || vehicle.vehicleModel,
+      colour: picked.colour || vehicle.colour,
+    });
+    setLink((prev) => ({ ...prev, vehicleId: picked.id }));
+    touch();
+  }
+
+  /**
+   * Unlink, without erasing anything.
+   *
+   * The details stay on the invoice exactly as they are; only the record they
+   * came from is forgotten. Clearing the fields as well would destroy typing
+   * the user may have done since, to undo a link they may only have wanted to
+   * detach.
+   */
+  function clearLink() {
+    setLink({ customerId: null, vehicleId: null, customerName: '' });
+    touch();
+  }
 
   // --- Item operations ----------------------------------------------------
 
@@ -363,7 +435,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       const id = await persistDraft(false);
       if (!id) return;
 
-      const res = await fetch(`/api/invoices/${id}/finalise`, {
+      const res = await fetch(appPath(`/api/invoices/${id}/finalise`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, confirmed: true, allowOverpayment }),
@@ -618,6 +690,24 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
 
             <Card>
               <CardHeader>
+                <CardTitle>Customer record</CardTitle>
+                <CardDescription>
+                  Optional. Reuse a saved customer and vehicle instead of retyping them.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <CustomerPicker
+                  value={link}
+                  disabled={initial.status !== 'draft'}
+                  onPickCustomer={pickCustomer}
+                  onPickVehicle={pickVehicle}
+                  onClear={clearLink}
+                />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
                 <CardTitle>Vehicle information</CardTitle>
                 <CardDescription>Section C</CardDescription>
               </CardHeader>
@@ -683,6 +773,27 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                     aria-invalid={Boolean(fields['customer.name'])}
                   />
                   <FieldError>{fields['customer.name']}</FieldError>
+                </div>
+                <div>
+                  <Label htmlFor="custEmail">Customer email address</Label>
+                  <Input
+                    id="custEmail"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="off"
+                    placeholder="customer@example.com"
+                    value={customer.email}
+                    onChange={(e) => {
+                      setCustomer({ ...customer, email: e.target.value });
+                      touch();
+                    }}
+                    aria-invalid={Boolean(fields['customer.email'])}
+                  />
+                  <p className="hint">
+                    Optional. If an address is entered, the invoice PDF is emailed here
+                    automatically once the invoice is issued. Leave it blank and nothing is sent.
+                  </p>
+                  <FieldError>{fields['customer.email']}</FieldError>
                 </div>
                 <div>
                   <Label htmlFor="custAddr">Customer address</Label>

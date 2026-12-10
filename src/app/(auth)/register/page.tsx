@@ -4,6 +4,7 @@ import { getSessionUser } from '@/lib/auth';
 import { isRegistrationOpen } from '@/lib/registration';
 import { RegisterForm } from './RegisterForm';
 import { Alert } from '@/components/ui';
+import { appPath } from '@/lib/base-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,11 +37,12 @@ export default async function RegisterPage() {
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           <Image
-            src="/assets/mtc-logo.png"
+            src={appPath('/assets/mtc-logo-128.png')}
             alt="Mobile Tyre Champions"
             width={64}
             height={64}
             priority
+            unoptimized
           />
           <h1 className="mt-4 text-lg font-semibold tracking-tight">First-time setup</h1>
           <p className="mt-1 text-sm text-muted-foreground">

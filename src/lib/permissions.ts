@@ -30,9 +30,39 @@ export type Permission =
    * on the route now says what the route does.
    */
   | 'invoice:pdf-regenerate'
+  /**
+   * Send or resend an issued invoice by e-mail.
+   *
+   * Deliberately held by whoever may download the invoice, and for the same
+   * reason: both put the finished document in somebody else's hands, and a
+   * person trusted to print an invoice for a customer at the roadside is
+   * trusted to e-mail them the same file. It is named separately so that
+   * narrowing one later does not silently narrow the other.
+   */
+  | 'invoice:email'
   | 'invoice:download'
   | 'invoice:duplicate'
   | 'invoice:view-audit'
+  /**
+   * Customer and vehicle records.
+   *
+   * A vehicle has no lifecycle of its own -- it exists under a customer and is
+   * meaningless apart from one -- so it is governed by the customer
+   * permissions rather than a parallel set. Two sets would double the surface
+   * and invite the pair to drift, which is how a hole gets opened: someone adds
+   * a check for one and forgets the other.
+   *
+   * Reading and editing sit with both roles because an employee preparing an
+   * invoice has to be able to find a customer and correct a mistyped phone
+   * number; refusing that would simply push them back to retyping the details
+   * on every invoice, which is the problem this module exists to remove.
+   * Archiving is held back to a superadmin, matching invoice:delete: it is the
+   * action that removes something from everyone else's view.
+   */
+  | 'customer:read'
+  | 'customer:create'
+  | 'customer:update'
+  | 'customer:archive'
   | 'settings:read'
   | 'settings:update'
   | 'user:manage';
@@ -48,9 +78,14 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'invoice:delete',
     'invoice:void',
     'invoice:pdf-regenerate',
+    'invoice:email',
     'invoice:download',
     'invoice:duplicate',
     'invoice:view-audit',
+    'customer:read',
+    'customer:create',
+    'customer:update',
+    'customer:archive',
     'settings:read',
     'settings:update',
     'user:manage',
@@ -62,8 +97,12 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'invoice:update-draft',
     'invoice:delete-draft',
     'invoice:finalise',
+    'invoice:email',
     'invoice:download',
     'invoice:duplicate',
+    'customer:read',
+    'customer:create',
+    'customer:update',
     'settings:read',
   ],
 };

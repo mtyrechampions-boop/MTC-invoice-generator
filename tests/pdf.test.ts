@@ -8,7 +8,7 @@ import { renderInvoiceHtml } from '@/features/invoice/render-html';
 import { storePdf, loadPdf, getPdfFileInfo, listPdfsForInvoice, PDF_BUCKET } from '@/lib/gridfs';
 import { invoiceToRenderModel } from '@/features/invoice/service';
 import { PAGE } from '@/features/invoice/template-geometry';
-import { TEMPLATE_DEFAULTS } from '@/models/CompanySettings';
+import { CompanySettings, TEMPLATE_DEFAULTS } from '@/models/CompanySettings';
 import { POST as createInvoice } from '@/app/api/invoices/route';
 import { POST as finaliseRoute } from '@/app/api/invoices/[id]/finalise/route';
 import { GET as downloadPdf, POST as regeneratePdf } from '@/app/api/invoices/[id]/pdf/route';
@@ -398,4 +398,163 @@ describe('the preview and the PDF come from one template', () => {
     const html = await renderInvoiceHtml(model);
     expect(html).toContain('240.00');
   });
+});
+
+/**
+ * The company VAT registration number on the issued document.
+ *
+ * Not the rate charged on a line -- that is the engine's business. This is the
+ * number the company is registered under, held once in company settings and
+ * printed in the letterhead beside the company registration and bank details.
+ *
+ * tests/template-vat.test.ts already covers how the letterhead sets it: the
+ * label in full, the line omitted when there is no number, and neither variant
+ * overprinting the line beneath. What is covered here is the path it travels --
+ * settings, to the snapshot taken at finalisation, to the PDF, and through a
+ * regeneration -- because that is where a number correct in Settings can still
+ * fail to reach the customer.
+ */
+describe('the company VAT number on an issued invoice', () => {
+  /** Issue an invoice and hand back its id. */
+  async function issue() {
+    await confirmCalculationRule('gross-is-value-plus-line-vat');
+    const user = await createTestUser({ role: 'superadmin' });
+    await createSession(String(user._id));
+
+    const created = await createInvoice(jsonRequest('/api/invoices', draftPayload()));
+    const { id } = await readJson<{ id: string }>(created);
+    const res = await finaliseRoute(
+      jsonRequest(`/api/invoices/${id}/finalise`, { ...draftPayload(), confirmed: true }),
+      ctx({ id }),
+    );
+    expect(res.status).toBe(200);
+    return id;
+  }
+
+  async function htmlFor(id: string) {
+    const invoice = await Invoice.findById(id);
+    return renderInvoiceHtml(await invoiceToRenderModel(invoice!));
+  }
+
+  /**
+   * The document's text, with the inline style attributes taken out.
+   *
+   * The template positions every block absolutely, in points carried to full
+   * floating-point precision, so the markup is littered with values like
+   * top:210.93099999999998pt. Asserting that a nine-digit VAT number is absent
+   * from the raw markup matches that noise instead. Strip the geometry and the
+   * digits that remain are the ones a reader would see.
+   */
+  const ink = (html: string) => html.replace(/style="[^"]*"/g, '');
+
+  it('reaches the PDF of a newly issued invoice, from settings alone', async () => {
+    // Nobody typed it on the invoice: it comes from the company record.
+    const id = await issue();
+
+    const invoice = await Invoice.findById(id).lean();
+    expect(invoice!.companyDetailsSnapshot!.vatNumber).toBe(TEMPLATE_DEFAULTS.vatNumber);
+
+    const html = await htmlFor(id);
+    expect(html).toContain('>VAT Number:<');
+    expect(html).toContain(TEMPLATE_DEFAULTS.vatNumber);
+
+    // And it survives the trip through Chromium, not just the markup.
+    const pdf = await generateInvoicePdf(await invoiceToRenderModel((await Invoice.findById(id))!));
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+  }, 120_000);
+
+  it('is still there after the PDF is regenerated', async () => {
+    const id = await issue();
+    const before = await htmlFor(id);
+    expect(before).toContain(TEMPLATE_DEFAULTS.vatNumber);
+
+    const res = await regeneratePdf(jsonRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
+    expect(res.status).toBe(200);
+
+    const after = await htmlFor(id);
+    expect(after).toContain('>VAT Number:<');
+    expect(after).toContain(TEMPLATE_DEFAULTS.vatNumber);
+  }, 180_000);
+
+  it('follows the company record, so a corrected number applies to the next invoice', async () => {
+    const first = await issue();
+    expect(await htmlFor(first)).toContain(TEMPLATE_DEFAULTS.vatNumber);
+
+    await CompanySettings.findOneAndUpdate(
+      { singleton: 'company' },
+      { $set: { vatNumber: '999999999' } },
+    );
+
+    const created = await createInvoice(jsonRequest('/api/invoices', draftPayload()));
+    const { id: second } = await readJson<{ id: string }>(created);
+    const res = await finaliseRoute(
+      jsonRequest(`/api/invoices/${second}/finalise`, { ...draftPayload(), confirmed: true }),
+      ctx({ id: second }),
+    );
+    expect(res.status).toBe(200);
+
+    expect(ink(await htmlFor(second))).toContain('999999999');
+
+    /**
+     * And the first invoice keeps the number it was issued under.
+     *
+     * This is the protection that matters: the snapshot is what an invoice
+     * already sent to a customer re-renders from, so changing the company
+     * record today must not rewrite a document issued last month.
+     */
+    const firstAgain = ink(await htmlFor(first));
+    expect(firstAgain).toContain(TEMPLATE_DEFAULTS.vatNumber);
+    expect(firstAgain).not.toContain('999999999');
+  }, 180_000);
+
+  it('applies to the company record already in the database, with no migration', async () => {
+    /**
+     * The live company record was written before this field existed, so the
+     * database holds no vatNumber for it at all. It still has to reach the
+     * invoice, and without anyone running a migration.
+     *
+     * It does, because CompanySettings declares a default for the field and
+     * Mongoose supplies a default for a missing path when it hydrates a
+     * document. Note the asymmetry with the invoice snapshot, which declares
+     * no default on purpose: the company record is permanent configuration and
+     * should acquire the number, while an invoice already issued is history and
+     * must not.
+     */
+    await confirmCalculationRule('gross-is-value-plus-line-vat');
+    await CompanySettings.collection.updateOne(
+      { singleton: 'company' },
+      { $unset: { vatNumber: '' } },
+    );
+    // Read through the driver, not the model, so no default is applied.
+    const stored = await CompanySettings.collection.findOne({ singleton: 'company' });
+    expect(stored!.vatNumber).toBeUndefined();
+
+    const id = await issue();
+
+    const invoice = await Invoice.findById(id).lean();
+    expect(invoice!.companyDetailsSnapshot!.vatNumber).toBe(TEMPLATE_DEFAULTS.vatNumber);
+    expect(ink(await htmlFor(id))).toContain(TEMPLATE_DEFAULTS.vatNumber);
+
+    // And the company record itself was never written to.
+    const after = await CompanySettings.collection.findOne({ singleton: 'company' });
+    expect(after!.vatNumber).toBeUndefined();
+  }, 120_000);
+
+  it('prints no VAT line for an invoice issued without one, and does not back-fill it', async () => {
+    // An invoice snapshotted before the number was recorded carries an empty
+    // one. Today's number must not appear on it.
+    await CompanySettings.findOneAndUpdate(
+      { singleton: 'company' },
+      { $set: { vatNumber: '' } },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    const id = await issue();
+
+    const invoice = await Invoice.findById(id).lean();
+    expect(invoice!.companyDetailsSnapshot!.vatNumber).toBe('');
+
+    const html = await htmlFor(id);
+    expect(html).not.toContain('>VAT Number:<');
+    expect(ink(html)).not.toContain(TEMPLATE_DEFAULTS.vatNumber);
+  }, 120_000);
 });

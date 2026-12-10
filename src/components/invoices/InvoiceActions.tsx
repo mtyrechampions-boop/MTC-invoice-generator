@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Download, Eye, Copy, Ban, RefreshCw, Trash2, RotateCcw, FilePenLine } from 'lucide-react';
 import { Button, Dialog, Textarea, Label, FieldError, Alert } from '@/components/ui';
 import { buttonVariants } from '@/components/ui/variants';
+import { appPath } from '@/lib/base-path';
 
 /**
  * The actions on one invoice.
@@ -113,7 +114,7 @@ export function InvoiceActions({
         body: JSON.stringify({ reason }),
       },
       async () => {
-        const res = await fetch(`/api/invoices/${invoiceId}/duplicate`, { method: 'POST' });
+        const res = await fetch(appPath(`/api/invoices/${invoiceId}/duplicate`), { method: 'POST' });
         const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
         if (res.ok && data.id) {
           setCorrectOpen(false);
@@ -169,12 +170,12 @@ export function InvoiceActions({
         {hasPdf ? (
           <>
             {/* Real navigations, so the response headers decide what happens. */}
-            <a href={`/api/invoices/${invoiceId}/download`} className={buttonVariants()}>
+            <a href={appPath(`/api/invoices/${invoiceId}/download`)} className={buttonVariants()}>
               <Download className="h-4 w-4" />
               Download PDF
             </a>
             <a
-              href={`/api/invoices/${invoiceId}/pdf?inline=1`}
+              href={appPath(`/api/invoices/${invoiceId}/pdf?inline=1`)}
               target="_blank"
               rel="noopener noreferrer"
               className={buttonVariants({ variant: 'outline' })}

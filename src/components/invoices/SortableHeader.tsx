@@ -54,7 +54,7 @@ export function SortableHeader({
       <button
         type="button"
         onClick={apply}
-        className="group inline-flex items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group inline-flex min-h-6 items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         // Announced to a screen reader the way a sortable column should be.
         aria-sort={isActive ? (activeDir === 'asc' ? 'ascending' : 'descending') : 'none'}
       >

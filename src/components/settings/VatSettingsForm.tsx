@@ -7,6 +7,7 @@ import {
   Button, Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter,
   Input, Label, FieldError, Alert, Badge,
 } from '@/components/ui';
+import { appPath } from '@/lib/base-path';
 
 /**
  * VAT configuration: the registration number, the rates on offer, and which of
@@ -83,7 +84,7 @@ export function VatSettingsForm({
     setBanner(null);
     setFields({});
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch(appPath('/api/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -179,7 +180,7 @@ The default percentage a new invoice line starts at, and the rates offered as
                       <button
                         type="button"
                         onClick={() => removeRate(rate)}
-                        className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
+                        className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-destructive"
                         aria-label={`Remove the ${rate}% rate`}
                       >
                         <X className="h-3.5 w-3.5" />

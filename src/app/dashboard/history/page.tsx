@@ -75,6 +75,7 @@ export default async function HistoryPage({
         <InvoiceTable
           rows={page.rows}
           showCreatedAt
+          showEmail
           sortable
           emptyTitle="No invoices match these filters"
           emptyDescription="Try clearing the search or widening the date range."

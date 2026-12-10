@@ -12,6 +12,7 @@ import {
  * rather than a broken screen, and it cannot be reached through the component.
  */
 import { safeNextPath } from '@/lib/safe-next';
+import { appPath } from '@/lib/base-path';
 
 export function LoginForm() {
   const router = useRouter();
@@ -28,7 +29,7 @@ export function LoginForm() {
     setError(null);
     setFields({});
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(appPath('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),

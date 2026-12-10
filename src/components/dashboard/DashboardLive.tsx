@@ -33,6 +33,7 @@ import { formatGBP } from '@/lib/money';
 import { formatDateTime, cn } from '@/lib/utils';
 import type { DashboardStats, ActivityEntry, DashboardRangeKey } from '@/features/invoice/queries';
 import type { InvoiceListRow } from '@/features/invoice/types';
+import { appPath } from '@/lib/base-path';
 
 export interface DashboardData {
   stats: DashboardStats;
@@ -85,7 +86,7 @@ export function DashboardLive({
   const refresh = React.useCallback(async (key: DashboardRangeKey, showSpinner: boolean) => {
     if (showSpinner) setRefreshing(true);
     try {
-      const res = await fetch(`/api/dashboard?range=${encodeURIComponent(key)}`, {
+      const res = await fetch(appPath(`/api/dashboard?range=${encodeURIComponent(key)}`), {
         cache: 'no-store',
       });
       if (!res.ok) {

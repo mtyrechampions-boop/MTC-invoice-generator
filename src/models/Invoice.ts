@@ -11,6 +11,28 @@ const companySnapshotSchema = new Schema(
   {
     companyName: { type: String, required: true },
     companyRegistration: { type: String, required: true },
+    /**
+     * The company VAT registration number, as it stood when the invoice was
+     * issued.
+     *
+     * Optional, with no default, and deliberately so on both counts.
+     *
+     * Not required, because a business that is not VAT registered has none and
+     * the letterhead omits the line rather than printing a label with nothing
+     * after it. No default, because Mongoose fills a missing path in on
+     * hydration: give this one today's number and every invoice issued before
+     * the field existed would silently acquire a VAT number it never carried --
+     * on a document that has already gone to a customer and into their records.
+     * Absent stays absent, and toCompanyDetails reads it as empty.
+     *
+     * It has to be declared here at all because the schema is strict: the
+     * snapshot handed to Mongoose at finalisation does carry the number, and a
+     * path that is not declared is dropped on the way to the database. Without
+     * this line the number showed on the draft preview, which renders from live
+     * settings, and then vanished from the issued PDF, which renders from this
+     * snapshot.
+     */
+    vatNumber: { type: String, trim: true, maxlength: 40 },
     accountName: { type: String, required: true },
     sortCode: { type: String, required: true },
     accountNumber: { type: String, required: true },
@@ -70,7 +92,46 @@ const invoiceSchema = new Schema(
     customerDetails: {
       name: { type: String, default: '', trim: true, maxlength: 200 },
       address: { type: String, default: '', trim: true, maxlength: 600 },
+      /**
+       * Where this invoice was sent, snapshotted like the name and address.
+       *
+       * Optional in every sense: an invoice may be issued with no e-mail at
+       * all, and the great majority historically were. It defaults to the
+       * empty string rather than null so that every reader -- the detail
+       * page, the history row, the delivery service -- has one falsy value to
+       * test and no null check to forget.
+       *
+       * It is a SNAPSHOT. Changing the saved customer record afterwards does
+       * not change where an invoice that has already gone out was addressed,
+       * and a manual resend to a different address does not rewrite it
+       * either: that recipient is recorded on the delivery, not here. An
+       * issued invoice is immutable, and this field is part of what is frozen.
+       *
+       * It is NOT printed on the PDF. The document a customer receives is
+       * unchanged by this feature, so no revision, no regeneration and no
+       * migration follows from adding it.
+       */
+      email: { type: String, default: '', trim: true, lowercase: true, maxlength: 254 },
     },
+
+    /**
+     * The saved customer and vehicle this invoice was prepared from, when one
+     * was chosen.
+     *
+     * FOR NAVIGATION AND REPORTING ONLY. Nothing that renders an invoice may
+     * read through these -- not the preview, not the PDF, not a reprint. The
+     * details above are what was agreed and what was sent, and they stay that
+     * way however the customer record changes afterwards. Dereferencing these
+     * at render time would quietly rewrite documents that are already in a
+     * customer's accounts, which is the one thing this application may not do.
+     *
+     * Null on every invoice issued before this existed, and on every invoice
+     * typed in freehand, which stays a first-class way to work. Nothing is
+     * backfilled and no migration is required: a null here simply means the
+     * invoice is not linked, and every reader already copes with that.
+     */
+    customerId: { type: Schema.Types.ObjectId, ref: 'Customer', default: null },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
 
     items: { type: [itemSchema], default: [] },
 
@@ -237,6 +298,13 @@ invoiceSchema.index({ invoiceDate: -1 }, { name: 'invoice_date' });
 invoiceSchema.index({ createdAt: -1 }, { name: 'created_at' });
 invoiceSchema.index({ status: 1, invoiceDate: -1 }, { name: 'status_date' });
 invoiceSchema.index({ createdBy: 1, status: 1 }, { name: 'creator_status' });
+// Sparse: the great majority of invoices carry no reference, and an index entry
+// per null would be a large index that answers no question anyone asks.
+invoiceSchema.index(
+  { customerId: 1, invoiceDate: -1 },
+  { name: 'customer_invoices', sparse: true },
+);
+invoiceSchema.index({ vehicleId: 1, invoiceDate: -1 }, { name: 'vehicle_invoices', sparse: true });
 invoiceSchema.index({ 'pdfRevisions.gridFsFileId': 1 }, { name: 'pdf_revision_file' });
 invoiceSchema.index(
   { searchCustomerName: 'text', searchRegistration: 'text' },

@@ -70,7 +70,7 @@ export default async function DraftsPage({
           </div>
           <Link
             href={onlyMine ? '/dashboard/drafts?mine=0' : '/dashboard/drafts'}
-            className="text-xs font-medium text-primary hover:underline"
+            className="inline-flex min-h-6 items-center text-xs font-medium text-primary hover:underline"
           >
             {onlyMine ? "Show everyone's drafts" : 'Show only my drafts'}
           </Link>

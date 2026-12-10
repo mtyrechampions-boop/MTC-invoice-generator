@@ -119,7 +119,7 @@ export function MonthlyInvoicingCard({
                     onClick={() => setView(option.key)}
                     title={`${option.label} view`}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition-colors',
+                      'inline-flex min-h-6 min-w-6 items-center justify-center gap-1.5 rounded px-2 py-1 text-xs font-medium transition-colors',
                       active
                         ? 'bg-surface text-foreground shadow-card'
                         : 'text-muted-foreground hover:text-foreground',

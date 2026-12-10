@@ -13,6 +13,9 @@ import { invoiceToRenderModel } from '@/features/invoice/service';
 import { CALCULATION_RULES, type CalculationRuleId } from '@/features/calculations/engine';
 import { InvoicePreview } from '@/components/invoices/InvoicePreview';
 import { InvoiceActions } from '@/components/invoices/InvoiceActions';
+import { InvoiceEmailCard } from '@/components/invoices/InvoiceEmailCard';
+import { invoiceDeliveries } from '@/features/email/queries';
+import { isEmailConfigured } from '@/lib/email/transport';
 import {
   Card, CardHeader, CardTitle, CardDescription, CardContent, Badge, Alert,
 } from '@/components/ui';
@@ -20,6 +23,7 @@ import { buttonVariants } from '@/components/ui/variants';
 import { formatGBP } from '@/lib/money';
 import { formatDateTime, formatInvoiceDate, formatBytes } from '@/lib/utils';
 import { objectId } from '@/lib/validation';
+import { appPath } from '@/lib/base-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -99,11 +103,18 @@ export default async function InvoiceDetailsPage({
   const model = await invoiceToRenderModel(invoice);
 
   const canSeeAudit = userHas(user, 'invoice:view-audit');
-  const [createdBy, audit] = await Promise.all([
+  const canEmail = userHas(user, 'invoice:email');
+  const [createdBy, audit, deliveries] = await Promise.all([
     User.findById(invoice.createdBy).select('name email').lean(),
     canSeeAudit
       ? AuditLog.find({ invoiceId: invoice._id }).sort({ timestamp: -1 }).limit(50).lean()
       : Promise.resolve([]),
+    /**
+     * Read here rather than fetched by the card, so the section is right on
+     * the first paint and a viewer who cannot send still sees what happened.
+     * The card refreshes itself only after it has sent something.
+     */
+    invoiceDeliveries(String(invoice._id)),
   ]);
 
   const rule = CALCULATION_RULES[invoice.calculationRuleId as CalculationRuleId];
@@ -156,12 +167,12 @@ export default async function InvoiceDetailsPage({
             rendered again and nothing is uploaded again.
           */}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <a href={`/api/invoices/${id}/download`} className={buttonVariants({ size: 'sm' })}>
+            <a href={appPath(`/api/invoices/${id}/download`)} className={buttonVariants({ size: 'sm' })}>
               <Download className="h-4 w-4" />
               Download invoice PDF
             </a>
             <a
-              href={`/api/invoices/${id}/pdf?inline=1`}
+              href={appPath(`/api/invoices/${id}/pdf?inline=1`)}
               target="_blank"
               rel="noopener noreferrer"
               className={buttonVariants({ variant: 'outline', size: 'sm' })}
@@ -272,6 +283,19 @@ export default async function InvoiceDetailsPage({
               ) : null}
             </CardContent>
           </Card>
+
+          {status !== 'draft' ? (
+            <InvoiceEmailCard
+              invoiceId={String(invoice._id)}
+              canEmail={canEmail}
+              initial={{
+                invoiceEmail: invoice.customerDetails?.email ?? '',
+                canSend: !invoice.deletedAt,
+                emailConfigured: isEmailConfigured(),
+                deliveries,
+              }}
+            />
+          ) : null}
 
           {invoice.pdfStorage || invoice.pdfStorageError ? (
             <Card>

@@ -41,8 +41,14 @@ export const cookieStore = {
     }
     cookieJar.set(name, { name, value: value ?? '', options });
   },
-  delete(name: string): void {
-    cookieJar.delete(name);
+  /**
+   * Next's own cookie store takes either a name or an options object carrying
+   * the path the cookie was set with, and the application uses the latter so
+   * that a cookie scoped to a basePath is actually removed. The stub has to
+   * accept both forms or it would report a successful delete as a failure.
+   */
+  delete(name: string | { name: string; path?: string; domain?: string }): void {
+    cookieJar.delete(typeof name === 'string' ? name : name.name);
   },
 };
 

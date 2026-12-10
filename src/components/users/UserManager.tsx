@@ -36,6 +36,7 @@ import {
   Spinner,
 } from '@/components/ui';
 import { formatDateTime } from '@/lib/utils';
+import { appPath } from '@/lib/base-path';
 
 export interface ManagedUser {
   id: string;
@@ -130,7 +131,7 @@ export function UserManager({
     setBusy(id);
     setBanner(null);
     try {
-      const res = await fetch(`/api/users/${id}`, {
+      const res = await fetch(appPath(`/api/users/${id}`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -163,7 +164,7 @@ export function UserManager({
 
     setBusy('create');
     try {
-      const res = await fetch('/api/users', {
+      const res = await fetch(appPath('/api/users'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -219,7 +220,7 @@ export function UserManager({
     setBusy(target.id);
     setBanner(null);
     try {
-      const res = await fetch(`/api/users/${target.id}/sessions`, { method: 'DELETE' });
+      const res = await fetch(appPath(`/api/users/${target.id}/sessions`), { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setBanner({ tone: 'danger', text: data.error ?? 'The sessions could not be revoked.' });
@@ -234,7 +235,7 @@ export function UserManager({
         // The administrator has just signed themselves out everywhere, including
         // the tab they are reading, so send them to sign in rather than letting
         // the next navigation fail.
-        window.location.href = '/login';
+        window.location.href = appPath('/login');
         return;
       }
       router.refresh();
@@ -256,7 +257,7 @@ export function UserManager({
     let cancelled = false;
     setDetail(null);
     setDetailError(null);
-    fetch(`/api/users/${detailFor.id}`)
+    fetch(appPath(`/api/users/${detailFor.id}`))
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;

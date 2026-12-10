@@ -27,7 +27,10 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const PORT = Number(process.env.RESPONSIVE_PORT ?? 3112);
-const SHOTS = '.responsive';
+// The full audit (scripts/responsive-audit.mjs, `npm run verify:responsive`) owns
+// .responsive/ and writes its report there; this quick check wipes whatever
+// directory it is given, so it keeps to a subdirectory of its own.
+const SHOTS = '.responsive/quick';
 
 /**
  * The widths. 320 is the narrowest phone still in use; 430 is a current large

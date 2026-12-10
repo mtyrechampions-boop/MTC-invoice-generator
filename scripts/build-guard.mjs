@@ -78,8 +78,27 @@ export function matchesProjectNextServer(command, projectRoot) {
  * Every Next server currently running against this project, as
  * `{ pid, command }`. Returns an empty list rather than throwing: see the note
  * on best-effort inspection above.
+ *
+ * This build guard treats "could not look" as "nothing found", deliberately --
+ * see the header. Callers that need to tell those two apart, because what they
+ * are about to do is destructive, use inspectProjectNextServers below.
  */
-export function findProjectNextServers({ projectRoot = process.cwd(), excludePid = process.pid } = {}) {
+export function findProjectNextServers(options) {
+  return inspectProjectNextServers(options).servers;
+}
+
+/**
+ * The same inspection, reporting whether it could actually be performed.
+ *
+ * `detectionFailed` is true when the process table could not be read at all --
+ * not when it was read and held no Next server. A script that is about to
+ * delete a directory someone else may be serving from needs that distinction:
+ * see scripts/lib/dev-server-guard.mjs, which refuses rather than guesses.
+ */
+export function inspectProjectNextServers({
+  projectRoot = process.cwd(),
+  excludePid = process.pid,
+} = {}) {
   const found = [];
   try {
     if (process.platform === 'win32') {
@@ -92,7 +111,7 @@ export function findProjectNextServers({ projectRoot = process.cwd(), excludePid
         ],
         { encoding: 'utf8' },
       ).trim();
-      if (!out) return found;
+      if (!out) return { servers: found, detectionFailed: false };
       const parsed = JSON.parse(out);
       for (const row of Array.isArray(parsed) ? parsed : [parsed]) {
         const pid = Number(row.ProcessId);
@@ -112,8 +131,9 @@ export function findProjectNextServers({ projectRoot = process.cwd(), excludePid
     }
   } catch {
     // Best-effort only. Nothing found means the build goes ahead.
+    return { servers: found, detectionFailed: true };
   }
-  return found;
+  return { servers: found, detectionFailed: false };
 }
 
 /**

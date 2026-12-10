@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { ZodError, type ZodType, type ZodTypeDef } from 'zod';
 import { AuthError } from '@/lib/permissions';
 import { InvoiceServiceError } from '@/features/invoice/service';
+import { CustomerServiceError } from '@/features/customer/service';
+import { EmailServiceError } from '@/features/email/service';
 import { CalculationError } from '@/features/calculations/engine';
 import { MoneyError } from '@/lib/money';
 import { DatabaseConfigError, DatabaseUnavailableError } from '@/lib/db';
@@ -41,6 +43,12 @@ export function toErrorResponse(err: unknown): NextResponse {
     return fail(err.message, err.status);
   }
   if (err instanceof InvoiceServiceError) {
+    return fail(err.message, err.status);
+  }
+  if (err instanceof CustomerServiceError) {
+    return fail(err.message, err.status);
+  }
+  if (err instanceof EmailServiceError) {
     return fail(err.message, err.status);
   }
   if (err instanceof CalculationError || err instanceof MoneyError) {

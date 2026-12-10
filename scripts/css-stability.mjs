@@ -44,6 +44,22 @@
  * the fix is the directory separation, not a coincidence -- so if someone later
  * removes `distDir` from next.config.mjs, test 5 starts failing and says why.
  *
+ * WHY THIS REFUSES TO RUN BESIDE A DEV SERVER
+ *
+ * Everything above is done to `.next`: this script starts its own dev server on
+ * that directory, test 10 builds on top of it, and the run ends by deleting it.
+ * That is safe when the directory belongs to this run and to nothing else. It is
+ * destructive when a developer already has `next dev` open on it, because that
+ * server keeps its manifests in memory and carries on serving markup that points
+ * at files this run has removed -- the very fault diagnosed here, inflicted on a
+ * working session rather than demonstrated in a controlled one. It has happened
+ * in this project, twice.
+ *
+ * So the first thing the script does, before touching a file, opening a port or
+ * starting a database, is refuse to run while a Next server of this project is
+ * alive. It does not stop that server: killing someone's session to run a
+ * verification would be its own kind of rude. See scripts/lib/dev-server-guard.mjs.
+ *
  *   npm run verify:css
  */
 import { spawn } from 'node:child_process';
@@ -52,6 +68,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { ensureVerifyBuild, VERIFY_DIST_DIR, stopServer } from './lib/verify-build.mjs';
+import { requireNoProjectNextServer } from './lib/dev-server-guard.mjs';
 
 const PORT = Number(process.env.CSS_PORT ?? 3151);
 const PROD_PORT = PORT + 1;
@@ -76,6 +93,11 @@ function report(ok, name, detail = '') {
   if (!ok) failures += 1;
   console.log(`CSS ${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` -- ${detail}` : ''}`);
 }
+
+// Before anything at all: no ports opened, no directories removed, no database
+// started, no process touched. If this refuses, the repository is exactly as it
+// was a moment ago.
+await requireNoProjectNextServer({ distDir: '.next', script: 'npm run verify:css' });
 
 for (const p of [PORT, PROD_PORT]) {
   await new Promise((resolve, reject) => {

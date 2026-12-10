@@ -6,6 +6,9 @@ node_modules
 # The isolated build directory the verification scripts use, so that a build
 # never lands in .next while a dev server is reading it. See next.config.mjs.
 .next-verify
+# The base-path build (NEXT_PUBLIC_BASE_PATH), for the same reason: a build
+# output, never source. 212 MB of it.
+.next-bp
 out
 build
 *.tsbuildinfo
@@ -67,3 +70,5 @@ desktop.ini
 .vercel
 .screenshots/
 .dashboard-shots/
+.customer-shots/
+.email-shots/

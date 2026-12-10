@@ -11,7 +11,9 @@ import {
 import { formatGBP } from '@/lib/money';
 import { formatInvoiceDate, formatDateTime } from '@/lib/utils';
 import { SortableHeader } from './SortableHeader';
+import { EmailStatusBadge, emailStatusFor } from './EmailStatusBadge';
 import type { InvoiceListRow } from '@/features/invoice/types';
+import { appPath } from '@/lib/base-path';
 
 export function StatusBadge({ row }: { row: InvoiceListRow }) {
   if (row.status === 'void') return <Badge tone="danger">Void</Badge>;
@@ -90,7 +92,7 @@ function RowActions({
       ) : null}
       {row.hasPdf ? (
         <a
-          href={`/api/invoices/${row.id}/download`}
+          href={appPath(`/api/invoices/${row.id}/download`)}
           className={ICON_BUTTON}
           title="Download PDF"
           aria-label="Download PDF"
@@ -150,6 +152,7 @@ export function InvoiceTable({
   showCreatedAt = false,
   showUpdatedAt = false,
   sortable = false,
+  showEmail = false,
   emptyTitle = 'No invoices yet',
   emptyDescription,
   emptyAction,
@@ -164,6 +167,15 @@ export function InvoiceTable({
    * imply they were sorting the whole history when they were not.
    */
   sortable?: boolean;
+  /**
+   * Show the e-mail status column.
+   *
+   * Off by default and on for the history, because the dashboard's recent
+   * list is already at the width it can afford and the question "was this
+   * one e-mailed?" is one you ask while looking through the history, not
+   * while glancing at the last eight invoices.
+   */
+  showEmail?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: React.ReactNode;
@@ -193,7 +205,7 @@ export function InvoiceTable({
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await fetch(`/api/invoices/${pendingDelete.id}`, {
+      const res = await fetch(appPath(`/api/invoices/${pendingDelete.id}`), {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -224,7 +236,7 @@ export function InvoiceTable({
     actionLockRef.current = true;
     setCorrecting(true);
     try {
-      const voidRes = await fetch(`/api/invoices/${pendingCorrect.id}/void`, {
+      const voidRes = await fetch(appPath(`/api/invoices/${pendingCorrect.id}/void`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: trimmedReason }),
@@ -235,7 +247,7 @@ export function InvoiceTable({
         return;
       }
 
-      const dupRes = await fetch(`/api/invoices/${pendingCorrect.id}/duplicate`, {
+      const dupRes = await fetch(appPath(`/api/invoices/${pendingCorrect.id}/duplicate`), {
         method: 'POST',
       });
       const dupData = (await dupRes.json().catch(() => ({}))) as { id?: string; error?: string };
@@ -264,7 +276,7 @@ export function InvoiceTable({
     actionLockRef.current = true;
     setBusyId(id);
     try {
-      const res = await fetch(`/api/invoices/${id}/duplicate`, { method: 'POST' });
+      const res = await fetch(appPath(`/api/invoices/${id}/duplicate`), { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.id) router.push(`/dashboard/invoices/${data.id}/edit?returnTo=history`);
       else window.alert(data.error ?? 'Could not duplicate the invoice.');
@@ -334,6 +346,13 @@ export function InvoiceTable({
                 </dd>
               </div>
             </dl>
+
+            {showEmail && (row.customerEmail || row.emailStatus) ? (
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                Email:{' '}
+                <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
+              </p>
+            ) : null}
 
             {showCreatedAt ? (
               <p className="mt-2 text-[11px] text-muted-foreground">
@@ -411,6 +430,7 @@ export function InvoiceTable({
                 )
               ) : null}
               {showCreatedAt ? <TH className="hidden xl:table-cell">Created</TH> : null}
+              {showEmail ? <TH className="hidden lg:table-cell">Email</TH> : null}
               <TH className="text-right">Actions</TH>
             </TR>
           </THead>
@@ -456,6 +476,11 @@ export function InvoiceTable({
                   <TD className="hidden whitespace-nowrap text-xs text-muted-foreground xl:table-cell">
                     {formatDateTime(row.createdAtISO)}
                     <span className="block">{row.createdByName}</span>
+                  </TD>
+                ) : null}
+                {showEmail ? (
+                  <TD className="hidden whitespace-nowrap lg:table-cell">
+                    <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
                   </TD>
                 ) : null}
                 <TD>

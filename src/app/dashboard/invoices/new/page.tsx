@@ -36,7 +36,7 @@ export default async function NewInvoicePage() {
         defaultVatRatePercent: vat.defaultVatRatePercent,
         invoiceDate: toDateInputValue(todayUtc()),
         vehicle: { registrationNumber: '', vehicleModel: '', colour: '' },
-        customer: { name: '', address: '' },
+        customer: { name: '', address: '', email: '' },
         // The editor seeds the first blank row itself, so the keys it uses are
         // generated in the browser and never mismatch between server and client.
         items: [],

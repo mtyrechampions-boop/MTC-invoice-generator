@@ -4,6 +4,8 @@ import { disconnectFromDatabase, redactUri } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
 import { User } from '@/models/User';
 import { Session } from '@/models/Session';
+import { Customer } from '@/models/Customer';
+import { Vehicle } from '@/models/Vehicle';
 import { closeBrowser } from '@/lib/pdf';
 
 import { POST as login } from '@/app/api/auth/login/route';
@@ -25,6 +27,18 @@ import { GET as dashboardRoute } from '@/app/api/dashboard/route';
 import { GET as listUsers, POST as createUser } from '@/app/api/users/route';
 import { GET as getUser, PATCH as patchUser } from '@/app/api/users/[id]/route';
 import { DELETE as revokeSessions } from '@/app/api/users/[id]/sessions/route';
+import { GET as listCustomers, POST as createCustomer } from '@/app/api/customers/route';
+import { GET as getCustomer, PUT as updateCustomer } from '@/app/api/customers/[id]/route';
+import { POST as archiveCustomer } from '@/app/api/customers/[id]/archive/route';
+import { GET as customerInvoicesRoute } from '@/app/api/customers/[id]/invoices/route';
+import { GET as customerVehiclesRoute } from '@/app/api/customers/[id]/vehicles/route';
+import { GET as searchVehiclesRoute, POST as createVehicleRoute } from '@/app/api/vehicles/route';
+import { GET as getVehicle, PUT as updateVehicle } from '@/app/api/vehicles/[id]/route';
+import { GET as vehicleInvoicesRoute } from '@/app/api/vehicles/[id]/invoices/route';
+import { GET as invoiceEmailHistory, POST as sendInvoiceEmailRoute } from '@/app/api/invoices/[id]/email/route';
+import { GET as emailCenterList } from '@/app/api/emails/route';
+import { GET as emailCenterDetail } from '@/app/api/emails/[id]/route';
+import { POST as sendTestEmailRoute } from '@/app/api/emails/test/route';
 
 import {
   resetDatabase, createTestUser, confirmCalculationRule, unconfirmCalculationRule,
@@ -70,6 +84,23 @@ const ANONYMOUS_COVERAGE = [
   'users/[id]:GET',
   'users/[id]:PATCH',
   'users/[id]/sessions:DELETE',
+  'customers:GET',
+  'customers:POST',
+  'customers/[id]:GET',
+  'customers/[id]:PUT',
+  'customers/[id]/archive:POST',
+  'customers/[id]/invoices:GET',
+  'customers/[id]/vehicles:GET',
+  'vehicles:GET',
+  'vehicles:POST',
+  'vehicles/[id]:GET',
+  'vehicles/[id]:PUT',
+  'vehicles/[id]/invoices:GET',
+  'invoices/[id]/email:GET',
+  'invoices/[id]/email:POST',
+  'emails:GET',
+  'emails/[id]:GET',
+  'emails/test:POST',
 ];
 
 afterAll(async () => {
@@ -127,6 +158,23 @@ describe('every API route refuses an anonymous caller', () => {
       ['GET users/:id', getUser(getRequest(`/api/users/${SOME_ID}`), ctx({ id: SOME_ID }))],
       ['PATCH users/:id', patchUser(jsonRequest(`/api/users/${SOME_ID}`, { name: 'X' }, 'PATCH'), ctx({ id: SOME_ID }))],
       ['DELETE users/:id/sessions', revokeSessions(jsonRequest(`/api/users/${SOME_ID}/sessions`, undefined, 'DELETE'), ctx({ id: SOME_ID }))],
+      ['GET customers', listCustomers(getRequest('/api/customers'))],
+      ['POST customers', createCustomer(jsonRequest('/api/customers', { name: 'Anon', phone: '07000 000000' }))],
+      ['GET customers/:id', getCustomer(getRequest(`/api/customers/${SOME_ID}`), ctx({ id: SOME_ID }))],
+      ['PUT customers/:id', updateCustomer(jsonRequest(`/api/customers/${SOME_ID}`, { name: 'Anon' }, 'PUT'), ctx({ id: SOME_ID }))],
+      ['POST customers/:id/archive', archiveCustomer(jsonRequest(`/api/customers/${SOME_ID}/archive`, { archived: true }), ctx({ id: SOME_ID }))],
+      ['GET customers/:id/invoices', customerInvoicesRoute(getRequest(`/api/customers/${SOME_ID}/invoices`), ctx({ id: SOME_ID }))],
+      ['GET customers/:id/vehicles', customerVehiclesRoute(getRequest(`/api/customers/${SOME_ID}/vehicles`), ctx({ id: SOME_ID }))],
+      ['GET vehicles', searchVehiclesRoute(getRequest('/api/vehicles?search=AB12CDE'))],
+      ['POST vehicles', createVehicleRoute(jsonRequest('/api/vehicles', { customerId: SOME_ID, registrationNumber: 'AB12 CDE' }))],
+      ['GET vehicles/:id', getVehicle(getRequest(`/api/vehicles/${SOME_ID}`), ctx({ id: SOME_ID }))],
+      ['PUT vehicles/:id', updateVehicle(jsonRequest(`/api/vehicles/${SOME_ID}`, { registrationNumber: 'AB12 CDE' }, 'PUT'), ctx({ id: SOME_ID }))],
+      ['GET vehicles/:id/invoices', vehicleInvoicesRoute(getRequest(`/api/vehicles/${SOME_ID}/invoices`), ctx({ id: SOME_ID }))],
+      ['GET invoices/:id/email', invoiceEmailHistory(getRequest(`/api/invoices/${SOME_ID}/email`), ctx({ id: SOME_ID }))],
+      ['POST invoices/:id/email', sendInvoiceEmailRoute(jsonRequest(`/api/invoices/${SOME_ID}/email`, { recipient: 'nobody@example.com' }), ctx({ id: SOME_ID }))],
+      ['GET emails', emailCenterList(getRequest('/api/emails'))],
+      ['GET emails/:id', emailCenterDetail(getRequest(`/api/emails/${SOME_ID}`), ctx({ id: SOME_ID }))],
+      ['POST emails/test', sendTestEmailRoute(jsonRequest('/api/emails/test', { recipient: 'nobody@example.com' }))],
     ];
 
     for (const [label, promise] of calls) {
@@ -145,6 +193,8 @@ describe('every API route refuses an anonymous caller', () => {
     expect(await Invoice.countDocuments({})).toBe(0);
     expect(await User.countDocuments({})).toBe(0);
     expect(await Session.countDocuments({})).toBe(0);
+    expect(await Customer.countDocuments({})).toBe(0);
+    expect(await Vehicle.countDocuments({})).toBe(0);
   }, 120_000);
 
   it('refuses a forged or revoked session cookie', async () => {
@@ -181,6 +231,10 @@ describe('an employee cannot reach a superadmin capability', () => {
       ['POST restore', restoreRoute(jsonRequest(`/api/invoices/${SOME_ID}/restore`), ctx({ id: SOME_ID }))],
       ['GET users/:id', getUser(getRequest(`/api/users/${SOME_ID}`), ctx({ id: SOME_ID }))],
       ['DELETE users/:id/sessions', revokeSessions(jsonRequest(`/api/users/${SOME_ID}/sessions`, undefined, 'DELETE'), ctx({ id: SOME_ID }))],
+      // Archiving a customer is a superadmin act: an employee keeps the record
+      // in front of them rather than taking it out of the directory for
+      // everybody. Reading and creating customers is theirs, and stays theirs.
+      ['POST customers/:id/archive', archiveCustomer(jsonRequest(`/api/customers/${SOME_ID}/archive`, { archived: true }), ctx({ id: SOME_ID }))],
     ];
 
     for (const [label, promise] of forbidden) {
@@ -420,6 +474,16 @@ describe('the enumerations name every route handler', () => {
     // its own describe below and by tests/registration.test.ts.
     'auth/register:GET',
     'auth/register:POST',
+    /**
+     * The Resend webhook. Unauthenticated of necessity -- a provider has no
+     * session and cannot be given one -- and guarded instead by a signature
+     * over the raw body, which it refuses to skip: with no signing secret
+     * configured it answers 503 to everything rather than trusting the
+     * payload. It can move an e-mail delivery status and nothing else; there
+     * is no path from it to an invoice's figures, status, number or PDF.
+     * Covered by its own describe in tests/email.test.ts.
+     */
+    'webhooks/resend:POST',
   ]);
 
   function routeFiles(dir: string): string[] {

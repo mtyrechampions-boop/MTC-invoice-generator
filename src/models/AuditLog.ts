@@ -21,8 +21,22 @@ export const AUDIT_ACTIONS = [
   'invoice.pdf-download',
   'invoice.pdf-regenerate',
   'invoice.pdf-cleanup-failed',
+  'invoice.email-sent',
+  'invoice.email-failed',
+  // An administrator testing the e-mail system on an address of their own.
+  // Separate actions, because 'did we e-mail a customer' and 'did somebody
+  // test the mailer' are different questions asked for different reasons.
+  'email.test-sent',
+  'email.test-failed',
   'invoice.delete',
   'invoice.restore',
+  'customer.create',
+  'customer.update',
+  'customer.archive',
+  'customer.restore',
+  'vehicle.create',
+  'vehicle.update',
+  'vehicle.archive',
   'settings.update',
   'settings.calculation-rule-confirm',
 ] as const;

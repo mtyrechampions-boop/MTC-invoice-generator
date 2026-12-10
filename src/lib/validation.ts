@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CALCULATION_RULES } from '@/features/calculations/engine';
+import { EMAIL_DELIVERY_STATUSES, EMAIL_DELIVERY_KINDS } from '@/lib/email/status';
 
 /**
  * Request validation.
@@ -158,6 +159,17 @@ export const invoiceItemSchema = z.object({
   vatRateBasisPoints: vatRateBasisPoints.optional(),
 });
 
+/** An e-mail, or nothing. z.string().email() rejects '', so it is handled first. */
+export const optionalEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+    message: 'Enter a valid e-mail address.',
+  })
+  .default('');
+
 export const invoiceDraftSchema = z.object({
   invoiceDate: dateOnly,
   vehicle: z.object({
@@ -168,6 +180,23 @@ export const invoiceDraftSchema = z.object({
   customer: z.object({
     name: optionalText(200),
     address: optionalText(600),
+    /**
+     * Where to send the invoice, or nothing.
+     *
+     * OPTIONAL AT EVERY LAYER, AND THAT IS THE FEATURE. An omitted key, an
+     * empty string and whitespace all parse to ''', which is a valid
+     * invoice; only a non-empty value that is not an address is rejected.
+     * Nothing downstream may turn a blank here into a warning, a
+     * confirmation step or a reason to refuse finalisation -- the great
+     * majority of this business's invoices are handed over at the roadside
+     * and have no e-mail at all.
+     *
+     * Its presence is also the only trigger for automatic delivery. There is
+     * deliberately no "email me a copy" switch beside it: a switch is a
+     * second source of truth that can disagree with the address, and the
+     * first time it does, somebody does not get their invoice.
+     */
+    email: optionalEmail,
   }),
   items: z.array(invoiceItemSchema).max(200, 'An invoice may have at most 200 lines.').default([]),
   /**
@@ -177,6 +206,21 @@ export const invoiceDraftSchema = z.object({
    * deduction from the total, not a line of the invoice.
    */
   amountPaid: moneyString,
+
+  /**
+   * The saved customer and vehicle this invoice was prepared from, if any.
+   *
+   * Nullable and absent-able, in that order of importance: an invoice typed in
+   * freehand sends neither, and an invoice whose customer has been cleared
+   * sends null. Both must be accepted, because "no customer" has to be
+   * expressible or a chosen customer could never be removed again.
+   *
+   * These travel beside the customer and vehicle detail fields, never instead
+   * of them. The details are still sent, still stored and still printed; this
+   * only records where they were copied from.
+   */
+  customerId: objectId.nullable().optional(),
+  vehicleId: objectId.nullable().optional(),
 });
 
 export type InvoiceDraftInput = z.infer<typeof invoiceDraftSchema>;
@@ -250,6 +294,94 @@ export const invoiceQuerySchema = z.object({
     .union([z.boolean(), z.string()])
     .default(false)
     .transform((v) => v === true || v === 'true' || v === '1' || v === 'on'),
+});
+
+// --------------------------------------------------------------------------
+// Customers and vehicles
+// --------------------------------------------------------------------------
+
+/**
+ * A phone number as a person writes it.
+ *
+ * Deliberately permissive about shape -- spacing, brackets, a leading + and
+ * extensions are all how real numbers get written down, and a form that
+ * rejects a number the customer actually uses is worse than one that stores it
+ * verbatim. What it does insist on is that there are enough digits to be a
+ * number at all, so a stray character cannot become a record nobody can ring.
+ */
+const phoneText = z
+  .string()
+  .trim()
+  .max(40, 'Phone number must be 40 characters or fewer.')
+  .refine((v) => v === '' || /^[\d\s()+.\-]+$/.test(v), {
+    message: 'A phone number may contain only digits, spaces and + ( ) - .',
+  })
+  .refine((v) => v === '' || v.replace(/\D+/g, '').length >= 6, {
+    message: 'That does not look like enough digits to be a phone number.',
+  })
+  .default('');
+
+
+/**
+ * A customer record.
+ *
+ * The name is required here and nowhere else. An invoice may still be issued
+ * with no customer at all -- see invoiceFinaliseSchema -- because the business
+ * bills work that has no delivery address. But a saved record exists in order
+ * to be found again, and one with no name cannot be.
+ */
+export const customerSchema = z.object({
+  name: nonEmpty(200, 'Customer name'),
+  phone: phoneText,
+  email: optionalEmail,
+  address: optionalText(600),
+  notes: optionalText(2000),
+});
+
+export type CustomerInput = z.infer<typeof customerSchema>;
+
+export const customerQuerySchema = z.object({
+  /** Matched against name, phone and vehicle registration alike. */
+  search: z.string().trim().max(120).optional(),
+  includeArchived: z
+    .union([z.boolean(), z.string()])
+    .default(false)
+    .transform((v) => v === true || v === 'true' || v === '1' || v === 'on'),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(5).max(100).default(25),
+  sort: z.enum(['name', 'created', 'invoiced', 'outstanding', 'latest']).default('name').catch('name'),
+  dir: z.enum(['asc', 'desc']).default('asc').catch('asc'),
+});
+
+/**
+ * A vehicle.
+ *
+ * Every field but the owner is optional, matching the invoice: a customer may
+ * be recorded with a van whose plate nobody has written down yet. The owner is
+ * not optional, because a vehicle with no customer belongs to no one and could
+ * never be found through the only route the UI offers -- the customer profile.
+ */
+export const vehicleSchema = z.object({
+  customerId: objectId,
+  registrationNumber: optionalText(20),
+  vehicleModel: optionalText(120),
+  colour: optionalText(60),
+});
+
+export type VehicleInput = z.infer<typeof vehicleSchema>;
+
+/** Editing a vehicle cannot move it to another customer. See the service. */
+export const vehicleUpdateSchema = vehicleSchema.omit({ customerId: true });
+
+export const vehicleQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  customerId: objectId.optional(),
+  includeArchived: z
+    .union([z.boolean(), z.string()])
+    .default(false)
+    .transform((v) => v === true || v === 'true' || v === '1' || v === 'on'),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(5).max(100).default(25),
 });
 
 // --------------------------------------------------------------------------
@@ -332,3 +464,62 @@ export function fieldErrors(error: z.ZodError): Record<string, string> {
   }
   return out;
 }
+
+/**
+ * The body of a manual send or resend.
+ *
+ * `recipient` is an override, not a correction: supplying it sends this copy
+ * somewhere else and is recorded on the delivery, while the finalised invoice's
+ * own e-mail snapshot stays exactly as it was issued. Omitted, the invoice's
+ * own address is used.
+ */
+export const invoiceEmailSendSchema = z.object({
+  recipient: optionalEmail.optional(),
+});
+
+/**
+ * The Email Center's list query.
+ *
+ * Every filter is resolved on the server. The page never receives rows it is
+ * not showing, which matters here more than on the invoice history: a delivery
+ * row carries a customer's e-mail address, and shipping the whole collection to
+ * the browser so it can hide most of it would hand every recipient address to
+ * anyone who opened the network tab.
+ *
+ * `status` and `kind` are `.catch`-ed rather than rejected, for the same reason
+ * the invoice sort is: a stale bookmark or a hand-edited URL should still show
+ * the list, not a 422.
+ */
+export const emailQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  status: z
+    .enum(['all', ...EMAIL_DELIVERY_STATUSES])
+    .default('all')
+    .catch('all'),
+  kind: z
+    .enum(['all', ...EMAIL_DELIVERY_KINDS])
+    .default('all')
+    .catch('all'),
+  from: dateOnly.optional(),
+  to: dateOnly.optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(5).max(100).default(25),
+});
+
+/**
+ * The body of a Send Test Email request.
+ *
+ * The recipient is REQUIRED and validated here, server-side, before anything
+ * is sent: an administrator must type or confirm an address, and no default is
+ * supplied. A test that could fire with an address the browser chose would be
+ * a way to send mail from the business's verified domain to anywhere.
+ */
+export const testEmailSchema = z.object({
+  recipient: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(1, 'Enter an email address.')
+    .max(254, 'That email address is too long.')
+    .email('Enter a valid email address.'),
+});

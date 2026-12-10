@@ -8,6 +8,7 @@ import {
   Input, Label, FieldError, Alert, Select, Badge,
 } from '@/components/ui';
 import type { CalculationRule } from '@/features/calculations/engine';
+import { appPath } from '@/lib/base-path';
 
 export interface CompanyFormValues {
   companyName: string;
@@ -91,7 +92,7 @@ export function SettingsForm({
                 calculationRuleConfirmed: calc.calculationRuleConfirmed,
               },
             };
-      const res = await fetch('/api/settings', {
+      const res = await fetch(appPath('/api/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

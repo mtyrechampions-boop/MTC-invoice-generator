@@ -6,6 +6,7 @@ import { Check, X } from 'lucide-react';
 import {
   Button, Card, CardContent, Input, PasswordInput, Label, FieldError, Alert,
 } from '@/components/ui';
+import { appPath } from '@/lib/base-path';
 
 const RULES: Array<{ label: string; test: (v: string) => boolean }> = [
   { label: 'At least 12 characters', test: (v) => v.length >= 12 },
@@ -44,7 +45,7 @@ export function RegisterForm() {
     setError(null);
     setFields({});
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch(appPath('/api/auth/register'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, email, password, confirmPassword }),

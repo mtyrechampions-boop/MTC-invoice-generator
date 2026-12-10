@@ -7,6 +7,7 @@ import { User } from '@/models/User';
 import type { InvoiceListRow } from './types';
 import type { z } from 'zod';
 import type { invoiceQuerySchema } from '@/lib/validation';
+import { latestDeliveryByInvoice } from '@/features/email/queries';
 
 export type InvoiceQuery = z.infer<typeof invoiceQuerySchema>;
 
@@ -219,9 +220,18 @@ export async function listInvoices(
   ]);
 
   const creatorIds = [...new Set(docs.map((d) => String(d.createdBy)))];
-  const creators = await User.find({ _id: { $in: creatorIds } })
-    .select('name')
-    .lean();
+  /**
+   * Two lookups for the whole page, not two per row.
+   *
+   * The delivery lookup groups in the database and returns at most one row
+   * per invoice, so adding an e-mail column to the history costs one query
+   * whatever the page size. A per-row fetch would have been simpler to write
+   * and would have put twenty-five round trips behind every page of history.
+   */
+  const [creators, deliveries] = await Promise.all([
+    User.find({ _id: { $in: creatorIds } }).select('name').lean(),
+    latestDeliveryByInvoice(docs.map((d) => String(d._id))),
+  ]);
   const nameById = new Map(creators.map((u) => [String(u._id), u.name]));
 
   return {
@@ -237,6 +247,8 @@ export async function listInvoices(
       status: d.status as 'draft' | 'finalised' | 'void',
       createdAtISO: new Date(d.createdAt as unknown as Date).toISOString(),
       hasPdf: Boolean(d.pdfFileId || d.pdfStorage?.publicId),
+      customerEmail: d.customerDetails?.email ?? '',
+      emailStatus: deliveries.get(String(d._id))?.status ?? null,
       createdByName: nameById.get(String(d.createdBy)) ?? 'Unknown',
       createdById: String(d.createdBy),
       updatedAtISO: new Date((d.updatedAt ?? d.createdAt) as unknown as Date).toISOString(),

@@ -8,6 +8,8 @@ import {
   INVOICE_NUMBER_SEED,
 } from '@/models/InvoiceCounter';
 import { CompanySettings, TEMPLATE_DEFAULTS } from '@/models/CompanySettings';
+import { Customer } from '@/models/Customer';
+import { Vehicle } from '@/models/Vehicle';
 import { storePdf, deletePdf } from '@/lib/gridfs';
 import {
   storeInvoicePdf,
@@ -328,10 +330,68 @@ export function editorVatRatePercent(
 // Drafts
 // --------------------------------------------------------------------------
 
+/**
+ * Resolve the optional customer and vehicle an invoice was prepared from.
+ *
+ * Three things are settled here, once, for every path that writes an invoice.
+ *
+ * A reference that names nothing is refused rather than stored: a dangling id
+ * would show as an empty link on the profile and would quietly drop the invoice
+ * out of that customer's history.
+ *
+ * A vehicle must belong to the customer it is sent with. This is the check that
+ * stops one customer's name being paired with another customer's van -- whether
+ * by a stale selection left behind in the form when the customer was changed,
+ * or by a request with a hand-edited body. It is enforced here, on the server,
+ * because the form resetting itself is a convenience and not a control.
+ *
+ * A vehicle sent with no customer is refused for the same reason: it would
+ * attach the invoice to a vehicle, and so to an owner, that the invoice does
+ * not claim.
+ *
+ * Returning nulls is a legitimate answer throughout. An invoice typed in
+ * freehand references nothing, and always may.
+ */
+async function resolveLinks(input: InvoiceDraftInput): Promise<{
+  customerId: string | null;
+  vehicleId: string | null;
+}> {
+  const customerId = input.customerId ?? null;
+  const vehicleId = input.vehicleId ?? null;
+
+  if (!customerId && !vehicleId) return { customerId: null, vehicleId: null };
+
+  if (vehicleId && !customerId) {
+    throw new InvoiceServiceError(
+      'A vehicle cannot be attached to an invoice without the customer it belongs to.',
+      400,
+    );
+  }
+
+  if (customerId) {
+    const customer = await Customer.findById(customerId).select('_id').lean();
+    if (!customer) throw new InvoiceServiceError('That customer no longer exists.', 400);
+  }
+
+  if (vehicleId) {
+    const vehicle = await Vehicle.findById(vehicleId).select('customerId').lean();
+    if (!vehicle) throw new InvoiceServiceError('That vehicle no longer exists.', 400);
+    if (String(vehicle.customerId) !== String(customerId)) {
+      throw new InvoiceServiceError(
+        'That vehicle belongs to a different customer.',
+        400,
+      );
+    }
+  }
+
+  return { customerId, vehicleId };
+}
+
 export async function createDraft(user: SessionUser, input: InvoiceDraftInput) {
   assertProductionWritesAllowed('invoice:create-draft');
   await connectToDatabase();
   const { config, result } = await computeInvoiceFigures(input);
+  const links = await resolveLinks(input);
 
   const invoice = await Invoice.create({
     invoiceNumber: null,
@@ -339,6 +399,8 @@ export async function createDraft(user: SessionUser, input: InvoiceDraftInput) {
     status: 'draft',
     vehicleDetails: input.vehicle,
     customerDetails: input.customer,
+    customerId: links.customerId,
+    vehicleId: links.vehicleId,
     items: result.items,
     totalAmountPence: result.totalAmountPence,
     totalValuePence: result.totalValuePence,
@@ -374,11 +436,14 @@ export async function updateDraft(
   }
 
   const { config, result } = await computeInvoiceFigures(input);
+  const links = await resolveLinks(input);
 
   invoice.set({
     invoiceDate: new Date(`${input.invoiceDate}T00:00:00.000Z`),
     vehicleDetails: input.vehicle,
     customerDetails: input.customer,
+    customerId: links.customerId,
+    vehicleId: links.vehicleId,
     items: result.items,
     totalAmountPence: result.totalAmountPence,
     totalValuePence: result.totalValuePence,
@@ -645,6 +710,7 @@ export async function finaliseInvoice(
 
   const settings = await getCompanySettings();
   const snapshot = toCompanyDetails(settings);
+  const finalLinks = await resolveLinks(input);
 
   const useTransaction = await supportsTransactions();
   const session = useTransaction ? await mongoose.startSession() : null;
@@ -666,6 +732,8 @@ export async function finaliseInvoice(
       companyDetailsSnapshot: snapshot,
       vehicleDetails: input.vehicle,
       customerDetails: input.customer,
+      customerId: finalLinks.customerId,
+      vehicleId: finalLinks.vehicleId,
       items: result.items,
       totalAmountPence: result.totalAmountPence,
       totalValuePence: result.totalValuePence,
@@ -793,6 +861,31 @@ export async function finaliseInvoice(
     },
   });
 
+  /**
+   * AUTOMATIC DELIVERY, AND WHY IT IS THE LAST THING THAT HAPPENS
+   * =============================================================
+   *
+   * Everything above has already committed: the number is allocated, the
+   * document is saved, the PDF is in both stores and the audit entry is
+   * written. The invoice is issued. Only then is an e-mail considered, so
+   * that there is no path by which a delivery problem can roll back, block
+   * or even delay an invoice that is already correct.
+   *
+   * The trigger is the presence of an address on the invoice and nothing
+   * else. No flag, no checkbox, no confirmation step -- an invoice with no
+   * e-mail returns from autoSendInvoiceEmail having touched no collection
+   * and called no service, which is the ordinary case for most of the work
+   * this business invoices.
+   *
+   * The import is dynamic on purpose. The e-mail service reads the company
+   * settings and the stored PDF through this module, so a static import
+   * would make the two files a cycle. Deferring it to the one line that
+   * needs it keeps the module graph acyclic and keeps the e-mail code out of
+   * every bundle that merely finalises nothing.
+   */
+  const { autoSendInvoiceEmail } = await import('@/features/email/service');
+  await autoSendInvoiceEmail(invoice, user);
+
   return invoice;
 }
 
@@ -854,6 +947,10 @@ export async function duplicateInvoice(user: SessionUser, invoiceId: string) {
     calculationRuleId: source.calculationRuleId,
     calculationVatRateBasisPoints: source.calculationVatRateBasisPoints,
     calculationVersion: source.calculationVersion,
+    // The copy is prepared for the same customer and vehicle, which is the
+    // point of duplicating: the work is being repeated for the same van.
+    customerId: source.customerId ?? null,
+    vehicleId: source.vehicleId ?? null,
     duplicatedFromInvoiceId: source._id,
     createdBy: user.id,
     updatedBy: user.id,

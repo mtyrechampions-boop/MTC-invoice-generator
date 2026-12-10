@@ -3,6 +3,7 @@ import { requirePermission, canEditDraft } from '@/lib/permissions';
 import { withPageAuth } from '@/lib/page-auth';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice } from '@/models/Invoice';
+import { Customer } from '@/models/Customer';
 import {
   getCompanySettings,
   toCompanyDetails,
@@ -91,6 +92,29 @@ export default async function EditInvoicePage({
     ),
   }));
 
+  /**
+   * The saved customer this draft was prepared from, if any.
+   *
+   * Only the name is read, and only to label the picker. The invoice's own
+   * customer details above are what it was prepared with and what it will
+   * print; they are not refreshed from the record here, because a draft saved
+   * last week describes the work as it was agreed then.
+   *
+   * A link to a customer that has since been removed resolves to no link at
+   * all, leaving the typed details untouched and the picker ready to be used
+   * again -- which is the right outcome, and not an error worth stopping for.
+   */
+  const linkedCustomer = invoice.customerId
+    ? await Customer.findById(invoice.customerId).select('name').lean()
+    : null;
+  const link = linkedCustomer
+    ? {
+        customerId: String(invoice.customerId),
+        vehicleId: invoice.vehicleId ? String(invoice.vehicleId) : null,
+        customerName: linkedCustomer.name ?? '',
+      }
+    : { customerId: null, vehicleId: null, customerName: '' };
+
   return (
     <InvoiceEditor
       initial={{
@@ -109,7 +133,11 @@ export default async function EditInvoicePage({
         customer: {
           name: invoice.customerDetails?.name ?? '',
           address: invoice.customerDetails?.address ?? '',
+          // Restored like every other field: reopening a draft must give back
+          // exactly what was typed, including an address that was left blank.
+          email: invoice.customerDetails?.email ?? '',
         },
+        link,
         items,
         amountPaid: formatAmount(invoice.amountPaidPence ?? 0),
         company: toCompanyDetails(settings),
