@@ -9,6 +9,9 @@ node_modules
 # The base-path build (NEXT_PUBLIC_BASE_PATH), for the same reason: a build
 # output, never source. 212 MB of it.
 .next-bp
+# The dev-server build directory used when running the application locally
+# under its /invoice base path, alongside a second dev server on another port.
+.next-local-invoice
 out
 build
 *.tsbuildinfo
