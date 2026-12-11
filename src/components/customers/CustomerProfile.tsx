@@ -454,7 +454,7 @@ function VehicleDialog({
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch(editing ? `/api/vehicles/${editing.id}` : '/api/vehicles', {
+      const res = await fetch(appPath(editing ? `/api/vehicles/${editing.id}` : '/api/vehicles'), {
         method: editing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editing ? form : { customerId, ...form }),

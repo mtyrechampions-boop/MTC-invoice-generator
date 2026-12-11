@@ -158,7 +158,19 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     initial.link ?? { customerId: null, vehicleId: null, customerName: '' },
   );
   const [items, setItems] = React.useState<EditorItem[]>(
-    initial.items.length ? initial.items : [emptyItem()],
+    /**
+     * The first row gets the configured VAT rate, exactly like every row added
+     * after it.
+     *
+     * It used to be `emptyItem()` with no argument, so on a new invoice under a
+     * per-line VAT rule the first line started blank while rows 2, 3 and 4 came
+     * pre-filled at the configured rate. A blank rate is not merely untidy: it
+     * is a finalisation blocker ("Every line needs a VAT rate between 0 and
+     * 100"), so the Finalise Invoice button stayed disabled on a
+     * single-line invoice until the user noticed the one empty cell. On a
+     * non-VAT rule there is no VAT column and the value is unused either way.
+     */
+    initial.items.length ? initial.items : [emptyItem(initial.defaultVatRatePercent)],
   );
   /**
    * The payment received, as typed. VAT-inclusive already: it is the money the
@@ -232,7 +244,22 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (!res.ok) {
-          setCalcError(data.error ?? 'Could not calculate the invoice totals.');
+          /**
+           * Say WHICH field the server rejected.
+           *
+           * A 422 from this endpoint answers 'Please correct the highlighted
+           * fields.' with a `fields` map naming each one -- and this handler
+           * used to show only that sentence while discarding the map, so a
+           * rejected value looked like an unexplained failure to calculate and
+           * the only way to find the cause was the Network tab. The field
+           * messages are not highlighted per-input here, because this runs on
+           * every keystroke and a half-typed number would flash errors
+           * underneath the fields; they are named in the one banner instead.
+           */
+          const detail = Object.entries((data.fields ?? {}) as Record<string, string>)
+            .map(([field, message]) => (field === '_' ? message : `${field}: ${message}`))
+            .join(' ');
+          setCalcError(detail || data.error || 'Could not calculate the invoice totals.');
           return;
         }
         setCalcError(null);
@@ -380,7 +407,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     setBanner(null);
     setFields({});
     try {
-      const url = invoiceId ? `/api/invoices/${invoiceId}` : '/api/invoices';
+      const url = appPath(invoiceId ? `/api/invoices/${invoiceId}` : '/api/invoices');
       const res = await fetch(url, {
         method: invoiceId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -396,7 +423,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       setInvoiceId(id);
       setDirty(false);
       setBanner({ tone: 'success', text: 'Draft saved.' });
-      if (!invoiceId) window.history.replaceState(null, '', `/dashboard/invoices/${id}/edit`);
+      if (!invoiceId) window.history.replaceState(null, '', appPath(`/dashboard/invoices/${id}/edit`));
       if (refresh) router.refresh();
       return id;
     } catch {

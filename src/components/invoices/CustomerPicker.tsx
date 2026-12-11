@@ -149,7 +149,7 @@ export function CustomerPicker({
           </div>
           <div className="flex items-center gap-2">
             <a
-              href={`/dashboard/customers/${value.customerId}`}
+              href={appPath(`/dashboard/customers/${value.customerId}`)}
               target="_blank"
               rel="noreferrer"
               className="text-xs font-medium text-primary underline-offset-2 hover:underline"

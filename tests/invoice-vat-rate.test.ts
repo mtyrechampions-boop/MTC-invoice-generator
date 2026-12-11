@@ -272,3 +272,42 @@ describe('invoices already issued', () => {
     expect(after!.balanceDuePence).toBe(before!.balanceDuePence);
   });
 });
+
+/**
+ * THE FIRST LINE OF A NEW INVOICE CARRIES THE CONFIGURED VAT RATE
+ * ===============================================================
+ *
+ * `emptyItem(defaultVatRatePercent)` exists so a new line starts at the rate the
+ * business configured. The editor called it with the argument for every row the
+ * user adds, and WITHOUT it for the very first row -- so on a new invoice under
+ * a per-line VAT rule, line 1 was blank while lines 2 and 3 read 20%.
+ *
+ * A blank rate is not cosmetic. The editor's own finalisation blockers reject it
+ * ("Every line needs a VAT rate between 0 and 100"), which leaves the Finalise
+ * Invoice button disabled on a perfectly ordinary one-line invoice until the
+ * user spots the single empty cell. That is a production-only trap, because a
+ * deployment whose rule does not use VAT has no VAT column to leave blank.
+ *
+ * This is a static check because the fault is in a `useState` initialiser: it
+ * needs no database and no browser, only the guarantee that the argument is
+ * still being passed.
+ */
+describe('the invoice editor', () => {
+  it('seeds every new line with the configured VAT rate, the first one included', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('src/components/invoices/InvoiceEditor.tsx', 'utf8');
+
+    // Comments explain the history; they are not calls.
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+    const calls = code.match(/emptyItem\([^)]*\)/g) ?? [];
+    // One is the `export function emptyItem(...)` declaration itself.
+    const invocations = calls.filter((c) => !/^emptyItem\(defaultVatRatePercent/.test(c));
+
+    expect(invocations.length).toBeGreaterThan(0);
+    expect(
+      invocations,
+      'every emptyItem() call must pass the configured default rate',
+    ).toEqual(invocations.map(() => 'emptyItem(initial.defaultVatRatePercent)'));
+  });
+});

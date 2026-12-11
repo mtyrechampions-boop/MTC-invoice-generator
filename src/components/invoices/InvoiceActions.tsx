@@ -69,12 +69,12 @@ export function InvoiceActions({
   }
 
   const duplicate = () =>
-    call('duplicate', `/api/invoices/${invoiceId}/duplicate`, { method: 'POST' }, (data) => {
+    call('duplicate', appPath(`/api/invoices/${invoiceId}/duplicate`), { method: 'POST' }, (data) => {
       if (data.id) router.push(`/dashboard/invoices/${data.id}/edit`);
     });
 
   const regenerate = () =>
-    call('regenerate', `/api/invoices/${invoiceId}/pdf`, { method: 'POST' }, () => {
+    call('regenerate', appPath(`/api/invoices/${invoiceId}/pdf`), { method: 'POST' }, () => {
       router.refresh();
     });
 
@@ -86,7 +86,7 @@ export function InvoiceActions({
     setReasonError(null);
     await call(
       'void',
-      `/api/invoices/${invoiceId}/void`,
+      appPath(`/api/invoices/${invoiceId}/void`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -107,7 +107,7 @@ export function InvoiceActions({
     setReasonError(null);
     await call(
       'correct',
-      `/api/invoices/${invoiceId}/void`,
+      appPath(`/api/invoices/${invoiceId}/void`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -131,7 +131,7 @@ export function InvoiceActions({
   }
 
   const doDeleteDraft = () =>
-    call('delete-draft', `/api/invoices/${invoiceId}`, { method: 'DELETE' }, () => {
+    call('delete-draft', appPath(`/api/invoices/${invoiceId}`), { method: 'DELETE' }, () => {
       setDeleteDraftOpen(false);
       router.push('/dashboard/drafts');
     });
@@ -139,7 +139,7 @@ export function InvoiceActions({
   const doDeleteInvoice = () =>
     call(
       'delete-invoice',
-      `/api/invoices/${invoiceId}`,
+      appPath(`/api/invoices/${invoiceId}`),
       {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -152,7 +152,7 @@ export function InvoiceActions({
     );
 
   const doRestore = () =>
-    call('restore', `/api/invoices/${invoiceId}/restore`, { method: 'POST' }, () => {
+    call('restore', appPath(`/api/invoices/${invoiceId}/restore`), { method: 'POST' }, () => {
       router.refresh();
     });
 

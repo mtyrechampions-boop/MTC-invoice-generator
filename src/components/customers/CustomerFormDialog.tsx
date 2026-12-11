@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Dialog, Input, Label, Textarea, Alert, FieldError } from '@/components/ui';
+import { appPath } from '@/lib/base-path';
 
 export interface CustomerFormValues {
   name: string;
@@ -57,7 +58,7 @@ export function CustomerFormDialog({
     setError(null);
     setFields({});
     try {
-      const res = await fetch(customerId ? `/api/customers/${customerId}` : '/api/customers', {
+      const res = await fetch(appPath(customerId ? `/api/customers/${customerId}` : '/api/customers'), {
         method: customerId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),

@@ -3,15 +3,13 @@ node_modules
 
 # Build output
 .next
-# The isolated build directory the verification scripts use, so that a build
-# never lands in .next while a dev server is reading it. See next.config.mjs.
-.next-verify
-# The base-path build (NEXT_PUBLIC_BASE_PATH), for the same reason: a build
-# output, never source. 212 MB of it.
-.next-bp
-# The dev-server build directory used when running the application locally
-# under its /invoice base path, alongside a second dev server on another port.
-.next-local-invoice
+# Every other build directory too, as a pattern rather than a list: this
+# project builds into a directory other than .next whenever a dev server might
+# be reading it -- .next-verify for the verification scripts, .next-bp and
+# .next-local-invoice under the /invoice base path, .next-bp-verify to reproduce
+# a production fault -- and each is hundreds of megabytes of build output,
+# never source. The pattern covers the next one too, which a list does not.
+.next-*
 out
 build
 *.tsbuildinfo
