@@ -22,6 +22,7 @@ import { formatGBP } from '@/lib/money';
 import type { CompanyDetails, InvoiceRenderModel } from '@/features/invoice/types';
 import type { CalculationRule } from '@/features/calculations/engine';
 import { appPath } from '@/lib/base-path';
+import { describeFieldErrors } from './field-labels';
 
 export interface EditorItem {
   key: string;
@@ -254,11 +255,11 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
            * the only way to find the cause was the Network tab. The field
            * messages are not highlighted per-input here, because this runs on
            * every keystroke and a half-typed number would flash errors
-           * underneath the fields; they are named in the one banner instead.
+           * underneath the fields; they are named in the one banner instead,
+           * by the labels the user can actually see on screen rather than by
+           * their path in the payload.
            */
-          const detail = Object.entries((data.fields ?? {}) as Record<string, string>)
-            .map(([field, message]) => (field === '_' ? message : `${field}: ${message}`))
-            .join(' ');
+          const detail = describeFieldErrors(data.fields as Record<string, string> | undefined);
           setCalcError(detail || data.error || 'Could not calculate the invoice totals.');
           return;
         }
@@ -415,7 +416,19 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBanner({ tone: 'danger', text: data.error ?? 'Could not save the draft.' });
+        /**
+         * The fields are highlighted individually here, because a save is a
+         * deliberate act rather than a keystroke -- but the banner names them
+         * too, so a rejected field that has scrolled out of view, or that has
+         * no input of its own (a linked customer, the lines as a whole), is
+         * still reported instead of leaving "Could not save the draft." as the
+         * only thing on screen.
+         */
+        const detail = describeFieldErrors(data.fields as Record<string, string> | undefined);
+        setBanner({
+          tone: 'danger',
+          text: detail || data.error || 'Could not save the draft.',
+        });
         setFields(data.fields ?? {});
         return null;
       }

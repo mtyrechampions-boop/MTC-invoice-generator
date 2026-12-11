@@ -172,6 +172,32 @@ export function route<Args extends unknown[]>(
       }
       return await handler(request, ...args);
     } catch (err) {
+      /**
+       * A rejected payload is logged, by field, before the 422 goes out.
+       *
+       * Validation failures were the only error class here that left no trace
+       * on the server: a 500 logs, a 503 logs, a 422 just answered the browser
+       * and vanished. That is the one you most need a record of, because the
+       * browser is somebody else's -- diagnosing a rejected figure on a
+       * deployment meant asking the person at the counter to open the Network
+       * tab and read JSON back.
+       *
+       * Field PATHS and the validation messages only. Never the values: those
+       * are the customer's name, address and e-mail, and a log is the wrong
+       * place for them.
+       */
+      if (err instanceof ZodError) {
+        try {
+          const { pathname } = new URL(request.url);
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[mtc-invoice-generator] 422 ${request.method} ${pathname} rejected:`,
+            JSON.stringify(fieldErrors(err)),
+          );
+        } catch {
+          // A log must never be the reason a request fails.
+        }
+      }
       return toErrorResponse(err);
     }
   };
