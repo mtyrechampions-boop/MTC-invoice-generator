@@ -23,6 +23,7 @@ import type { CompanyDetails, InvoiceRenderModel } from '@/features/invoice/type
 import type { CalculationRule } from '@/features/calculations/engine';
 import { appPath } from '@/lib/base-path';
 import { describeFieldErrors } from './field-labels';
+import { isOptionalEmailValid } from '@/lib/validation';
 
 export interface EditorItem {
   key: string;
@@ -186,6 +187,15 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const [fields, setFields] = React.useState<Record<string, string>>({});
   const [banner, setBanner] = React.useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
 
+  /**
+   * Whether the employee has left the e-mail box at least once.
+   *
+   * The inline error waits for that. Complaining from the first keystroke means
+   * telling somebody their address is wrong while they are still typing it,
+   * which is noise; complaining once they have moved on is help.
+   */
+  const [emailBlurred, setEmailBlurred] = React.useState(false);
+
   const [mode, setMode] = React.useState<'edit' | 'preview'>('edit');
   const [saving, setSaving] = React.useState(false);
   const [finalising, setFinalising] = React.useState(false);
@@ -230,6 +240,56 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
     [invoiceDate, vehicle, customer, items, amountPaid, grossIsManual, showsVat, link],
   );
 
+  /**
+   * Is the e-mail box holding something that is not an address?
+   *
+   * Empty is fine -- an invoice may be issued with no e-mail, and then nothing
+   * is sent. This is only about a non-empty value that is not an address yet,
+   * which is what every address looks like while it is being typed.
+   */
+  const emailIncomplete = !isOptionalEmailValid(customer.email);
+
+  /**
+   * What to say beside the field, and when.
+   *
+   * Shown once the box has been left, or as soon as the server has named the
+   * field -- so a draft save that is refused highlights it immediately rather
+   * than waiting for another blur. It disappears the moment the value becomes
+   * an address, or is cleared.
+   */
+  const emailMessage = emailIncomplete
+    ? 'Enter a valid email address, for example name@example.com.'
+    : null;
+  const showEmailError = Boolean(emailMessage) && (emailBlurred || Boolean(fields['customer.email']));
+
+  /**
+   * The payload used for the live total, which is NOT the one that gets saved.
+   *
+   * The figures are calculated on the server, so the editor posts the form
+   * after every keystroke. `invoiceDraftSchema` validates the whole draft,
+   * e-mail included -- and `computeInvoiceFigures` reads only `items` and
+   * `amountPaid`. Nothing about the customer's e-mail can move a single penny.
+   *
+   * So a half-typed address used to stop the totals dead. Typing
+   * "someone@example.com" posts "s", "so", "som" ... and every one of those is
+   * correctly refused as an invalid e-mail, with a 422, until the domain is
+   * finished. The employee sees the invoice refuse to add up while they type a
+   * field that has nothing to do with the arithmetic, and the browser console
+   * fills with failures. That is the production fault, and it is a fault in
+   * WHAT IS ASKED, not in the answer.
+   *
+   * The fix is to stop asking. While the box holds something that is not yet an
+   * address, the calculation is asked without it, so the totals stay live and
+   * correct. The value the employee typed is untouched: `payload` above still
+   * carries it verbatim, so saving or finalising sends the real thing and the
+   * server validates it in full, exactly as strictly as before. Meanwhile the
+   * editor says what is wrong next to the field itself.
+   */
+  const calcPayload = React.useMemo(
+    () => (emailIncomplete ? { ...payload, customer: { ...payload.customer, email: '' } } : payload),
+    [payload, emailIncomplete],
+  );
+
   // --- Live figures -------------------------------------------------------
   // Calculated on the server so the preview can only ever show numbers the
   // issuing engine would produce.
@@ -240,7 +300,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         const res = await fetch(appPath('/api/invoices/calculate'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(calcPayload),
         });
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -273,7 +333,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [payload]);
+  }, [calcPayload]);
 
   // Warn before losing unsaved work.
   React.useEffect(() => {
@@ -483,7 +543,13 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setConfirmOpen(false);
-        setBanner({ tone: 'danger', text: data.error ?? 'Could not finalise the invoice.' });
+        // Same reasoning as the save banner: name the field the server named,
+        // rather than reporting a generic failure for a specific problem.
+        const detail = describeFieldErrors(data.fields as Record<string, string> | undefined);
+        setBanner({
+          tone: 'danger',
+          text: detail || data.error || 'Could not finalise the invoice.',
+        });
         setFields(data.fields ?? {});
         return;
       }
@@ -575,10 +641,26 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
       reasons.push('Amount paid must be zero or more.');
     }
 
+    /**
+     * A half-typed e-mail blocks issuing, and says so here rather than at the
+     * server.
+     *
+     * The totals no longer wait for this field, which is right -- it cannot
+     * change them. But the invoice must not be ISSUED with a value the API will
+     * refuse: finalisation sends the address as typed, and a rejection arriving
+     * after the button is pressed is the worst place to learn about it. Blank
+     * is not a blocker; an invoice with no e-mail is issued and simply not
+     * sent.
+     */
+    if (emailIncomplete) {
+      reasons.push('Enter a valid customer email address, or clear the field to issue without sending.');
+    }
+
     return reasons;
   }, [
     initial.ruleConfirmed,
     calcError,
+    emailIncomplete,
     invoiceDate,
     items,
     amountPaid,
@@ -827,13 +909,16 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                       setCustomer({ ...customer, email: e.target.value });
                       touch();
                     }}
-                    aria-invalid={Boolean(fields['customer.email'])}
+                    onBlur={() => setEmailBlurred(true)}
+                    aria-invalid={showEmailError || Boolean(fields['customer.email'])}
                   />
                   <p className="hint">
                     Optional. If an address is entered, the invoice PDF is emailed here
                     automatically once the invoice is issued. Leave it blank and nothing is sent.
                   </p>
-                  <FieldError>{fields['customer.email']}</FieldError>
+                  <FieldError>
+                    {showEmailError ? emailMessage : fields['customer.email']}
+                  </FieldError>
                 </div>
                 <div>
                   <Label htmlFor="custAddr">Customer address</Label>

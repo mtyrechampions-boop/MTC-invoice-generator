@@ -159,13 +159,41 @@ export const invoiceItemSchema = z.object({
   vatRateBasisPoints: vatRateBasisPoints.optional(),
 });
 
+/**
+ * The one definition of what an e-mail address looks like here.
+ *
+ * It is exported so the invoice editor can ask the same question in the browser
+ * that the server will ask. Two copies of this rule would be two rules: the
+ * editor would eventually accept something the API refuses, or refuse something
+ * it accepts, and either way the person filling in the form is the one who finds
+ * out. There is a test that the predicate below and `optionalEmail` agree.
+ */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The longest address the schema will take, matching `optionalEmail`'s `.max()`. */
+export const EMAIL_MAX_LENGTH = 254;
+
+/**
+ * Whether a value is acceptable where an e-mail is optional: a well-formed
+ * address, or nothing at all.
+ *
+ * Surrounding whitespace is ignored, exactly as `optionalEmail` ignores it, so
+ * a value of spaces counts as nothing rather than as a malformed address.
+ */
+export function isOptionalEmailValid(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed === '') return true;
+  if (trimmed.length > EMAIL_MAX_LENGTH) return false;
+  return EMAIL_SHAPE.test(trimmed);
+}
+
 /** An e-mail, or nothing. z.string().email() rejects '', so it is handled first. */
 export const optionalEmail = z
   .string()
   .trim()
   .toLowerCase()
-  .max(254)
-  .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+  .max(EMAIL_MAX_LENGTH)
+  .refine((v) => v === '' || EMAIL_SHAPE.test(v), {
     message: 'Enter a valid e-mail address.',
   })
   .default('');
