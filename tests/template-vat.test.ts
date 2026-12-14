@@ -79,12 +79,12 @@ describe('the letterhead', () => {
     // "VAT NO.", "PHONE NO.", "WEB" and "E-MAIL" are written out in full.
     const order = [
       'Company Registration:',
+      'VAT Number:',
       'Invoice Number:',
       'Date:',
       'Account Name:',
       'Sort Code:',
       'Account Number:',
-      'VAT Number:',
       'Phone Number:',
       'Website:',
       'Email Address:',
@@ -131,15 +131,31 @@ describe('the letterhead', () => {
     expect(letterhead.length).toBe(9);
   });
 
-  it('pitches the lines evenly', async () => {
+  it('groups Company Registration and VAT Number together with extra spacing before the remaining details', async () => {
     const html = await renderInvoiceHtml(vatModel());
     const tops = blocks(html)
       .filter((b) => Math.abs(b.left - COMPANY_BLOCK.left) < 0.01)
       .map((b) => b.top)
       .sort((a, b) => a - b);
     for (let i = 1; i < tops.length; i += 1) {
-      expect(tops[i]! - tops[i - 1]!, `gap ${i}`).toBeCloseTo(COMPANY_BLOCK.modernPitch, 2);
+      const expected =
+        i === 2
+          ? COMPANY_BLOCK.modernPitch + COMPANY_BLOCK.modernGroupGap
+          : COMPANY_BLOCK.modernPitch;
+      expect(tops[i]! - tops[i - 1]!, `gap ${i}`).toBeCloseTo(expected, 2);
     }
+
+    const noVatHtml = await renderInvoiceHtml(
+      vatModel({ company: { ...TEMPLATE_DEFAULTS, vatNumber: '' } }),
+    );
+    const noVatTops = blocks(noVatHtml)
+      .filter((b) => Math.abs(b.left - COMPANY_BLOCK.left) < 0.01)
+      .map((b) => b.top)
+      .sort((a, b) => a - b);
+    expect(noVatTops[1]! - noVatTops[0]!, 'gap after Company Registration without VAT').toBeCloseTo(
+      COMPANY_BLOCK.modernPitch + COMPANY_BLOCK.modernGroupGap,
+      2,
+    );
   });
 
   /**

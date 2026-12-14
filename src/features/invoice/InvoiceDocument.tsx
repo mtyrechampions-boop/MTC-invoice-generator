@@ -269,30 +269,45 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
   const { company } = model;
   const modern = model.showsVat;
   const label = modern ? LABELS.modern : LABELS.legacy;
+  const invoiceNumberStr = model.invoiceNumber === null ? '' : `#${model.invoiceNumber}`;
+  const dateStr = formatInvoiceDate(model.invoiceDateISO);
+  /**
+   * Conditional on the company record actually having a VAT number. Printing
+   * "VAT Number:" with nothing after it on an invoice from a business that is
+   * not VAT registered would be worse than omitting it -- and an invoice
+   * issued before the number was recorded carries an empty snapshot, so it
+   * keeps rendering as the nine-line letterhead it was issued with.
+   */
+  const vatEntry: Array<[string, string]> = company.vatNumber
+    ? [[label.vatNumber, company.vatNumber]]
+    : [];
+
   const primary: Array<[string, string]> = [
     [label.companyRegistration, company.companyRegistration],
-    [label.invoiceNumber, model.invoiceNumber === null ? '' : `#${model.invoiceNumber}`],
-    [label.date, formatInvoiceDate(model.invoiceDateISO)],
+    [label.invoiceNumber, invoiceNumberStr],
+    [label.date, dateStr],
     [label.accountName, company.accountName],
     [label.sortCode, company.sortCode],
     [label.accountNumber, company.accountNumber],
-    /**
-     * VAT NO., from the 3 December template.
-     *
-     * Conditional on the company record actually having one. Printing
-     * "VAT NO.:" with nothing after it on an invoice from a business that is
-     * not VAT registered would be worse than omitting it -- and an invoice
-     * issued before the number was recorded carries an empty snapshot, so it
-     * keeps rendering as the nine-line letterhead it was issued with.
-     */
-    ...(company.vatNumber
-      ? ([[label.vatNumber, company.vatNumber]] as Array<[string, string]>)
-      : []),
+    ...vatEntry,
   ];
   const secondary: Array<[string, string]> = [
     [label.phoneNumber, company.phoneNumber],
     [label.website, company.website],
     [label.email, company.email],
+  ];
+
+  const registrationGroup: Array<[string, string]> = [
+    [label.companyRegistration, company.companyRegistration],
+    ...vatEntry,
+  ];
+  const restGroup: Array<[string, string]> = [
+    [label.invoiceNumber, invoiceNumberStr],
+    [label.date, dateStr],
+    [label.accountName, company.accountName],
+    [label.sortCode, company.sortCode],
+    [label.accountNumber, company.accountNumber],
+    ...secondary,
   ];
 
   /**
@@ -306,8 +321,6 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
     COMPANY_BLOCK.firstLineInkTop +
     (primary.length - 1) * COMPANY_BLOCK.primaryPitch +
     COMPANY_BLOCK.secondaryGap;
-
-  const entries = [...primary, ...secondary];
 
   /** Every line at the original's two pitches. */
   const original: Array<[string, string, number]> = [
@@ -338,11 +351,11 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
    * e-mail address was printed over the navy header.
    *
    * Nine lines still fit, so an invoice from a business with no VAT number is
-   * drawn exactly where the original draws it, under either template. The guard
-   * is applied to the pre-VAT template too rather than only the current one:
-   * an invoice issued under that rule but stored without a company snapshot
-   * falls back to today's settings, VAT number included, and would otherwise
-   * overprint the same two lines when its PDF is regenerated.
+   * drawn exactly where the original draws it, under the pre-VAT template. The
+   * guard is applied to the pre-VAT template too rather than only the current
+   * one: an invoice issued under that rule but stored without a company
+   * snapshot falls back to today's settings, VAT number included, and would
+   * otherwise overprint the same two lines when its PDF is regenerated.
    */
   const lastOriginalInk = original[original.length - 1]![2];
   const fits = lastOriginalInk + COMPANY_BLOCK.primaryFontSize + LETTERHEAD_TABLE_GAP <= TABLE.top;
@@ -350,11 +363,26 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
   const lines: Array<[string, string, number]> =
     !modern && fits
       ? original
-      : entries.map((entry, i) => [
-          entry[0],
-          entry[1],
-          COMPANY_BLOCK.firstLineInkTop + i * COMPANY_BLOCK.modernPitch,
-        ]);
+      : [
+          ...registrationGroup.map(
+            (entry, i) =>
+              [
+                entry[0],
+                entry[1],
+                COMPANY_BLOCK.firstLineInkTop + i * COMPANY_BLOCK.modernPitch,
+              ] as [string, string, number],
+          ),
+          ...restGroup.map(
+            (entry, i) =>
+              [
+                entry[0],
+                entry[1],
+                COMPANY_BLOCK.firstLineInkTop +
+                  (registrationGroup.length + i) * COMPANY_BLOCK.modernPitch +
+                  COMPANY_BLOCK.modernGroupGap,
+              ] as [string, string, number],
+          ),
+        ];
 
   return (
     <>

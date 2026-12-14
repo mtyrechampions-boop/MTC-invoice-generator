@@ -137,7 +137,7 @@ export const COMPANY_BLOCK = {
    */
   secondaryGap: 18.7,
   /**
-   * CURRENT TEMPLATE ONLY: one pitch for all ten lines, and a smaller one.
+   * CURRENT TEMPLATE ONLY: registration header + extra spacing + remaining details.
    *
    * The two-group model above is the Word original's, and it does not fit. With
    * a VAT number present the block is ten lines at 21.1 / 18.4 pt, which puts
@@ -145,16 +145,19 @@ export const COMPANY_BLOCK = {
    * whose top rule is at 358.2. The e-mail address was printed over the navy
    * header, on every invoice this business issues.
    *
-   * 18.6 pt is the largest pitch that seats all ten lines above the table with a
-   * clear gap (last ink top 335.2, ink bottom ~344, table at 358.2), and it is
-   * still 1.86x the 10 pt type, so the block reads as evenly spaced rather than
-   * cramped. One pitch throughout also removes the step between the two groups,
-   * which is what made the label column look irregular.
+   * On the current letterhead, Company Registration and (when set) VAT Number
+   * appear together at the top, followed by `modernGroupGap` of extra vertical
+   * space, and then the invoice metadata, bank details, and contact lines.
+   * At 17.5 pt pitch + 10.0 pt gap all ten lines fit cleanly above the table
+   * (last ink top 335.3, ink bottom ~345, table at 358.2), while `Invoice
+   * Number:` sits at 212.8 pt aligned with the right-hand `DELIVER TO` caption
+   * (212.6 pt).
    *
    * An invoice issued under the pre-VAT template keeps the two-group model, so
    * it still re-renders as the document that was sent.
    */
-  modernPitch: 18.6,
+  modernPitch: 17.5,
+  modernGroupGap: 10.0,
   /**
    * EXACT from the XML, for the whole floating box: `wp:positionV` 132.28 pt
    * from the page, `wp:extent` 232.75 x 155.85 pt, `wp:positionH` -4.95 pt from
