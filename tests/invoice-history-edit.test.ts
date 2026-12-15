@@ -273,7 +273,9 @@ describe('Invoice History edit & Correct / Reissue workflows', () => {
     expect(dl1.status).toBe(200);
     expect(dl1.headers.get('content-type')).toBe('application/pdf');
     expect(dl1.headers.get('cache-control')).toBe('private, no-store, max-age=0');
-    expect(dl1.headers.get('content-disposition')).toContain(`MTC-Invoice-${fin1Body.invoiceNumber}.pdf`);
+    expect(dl1.headers.get('content-disposition')).toMatch(
+      new RegExp(`MTC-Invoice-\\d{2}-\\d{2}-\\d{2}-${fin1Body.invoiceNumber}\\.pdf`),
+    );
     const dl1Bytes = Buffer.from(await dl1.arrayBuffer());
     expect(dl1Bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
 
@@ -331,7 +333,9 @@ describe('Invoice History edit & Correct / Reissue workflows', () => {
       ctx({ id: replacementId }),
     );
     expect(dl2.status).toBe(200);
-    expect(dl2.headers.get('content-disposition')).toContain('MTC-Invoice-1022.pdf');
+    expect(dl2.headers.get('content-disposition')).toMatch(
+      /MTC-Invoice-\d{2}-\d{2}-\d{2}-1022\.pdf/,
+    );
     const dl2Bytes = Buffer.from(await dl2.arrayBuffer());
     expect(dl2Bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(Buffer.compare(dl1Bytes, dl2Bytes)).not.toBe(0);

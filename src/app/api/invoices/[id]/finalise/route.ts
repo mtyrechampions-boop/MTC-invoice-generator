@@ -26,6 +26,7 @@ export const POST = route(async (request, ctx: Ctx) => {
   return ok({
     id: String(invoice._id),
     invoiceNumber: invoice.invoiceNumber,
+    invoiceNumberFormatted: invoice.invoiceNumberFormatted ?? null,
     status: invoice.status,
   });
 });

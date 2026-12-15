@@ -44,7 +44,7 @@ export interface ProfileVehicle {
 
 export interface ProfileInvoice {
   id: string;
-  invoiceNumber: number | null;
+  invoiceNumberLabel: string | null;
   invoiceDate: string | Date;
   status: string;
   totalAmountPence: number;
@@ -300,7 +300,7 @@ export function CustomerProfile({
                           href={`/dashboard/invoices/${inv.id}`}
                           className="font-medium underline-offset-2 hover:underline"
                         >
-                          {inv.invoiceNumber ? `#${inv.invoiceNumber}` : 'Draft'}
+                          {inv.invoiceNumberLabel ?? 'Draft'}
                         </Link>
                       </TD>
                       <TD className="whitespace-nowrap text-xs">

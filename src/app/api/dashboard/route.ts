@@ -7,6 +7,7 @@ import {
   toDashboardRange,
 } from '@/features/invoice/queries';
 import { peekNextInvoiceNumber } from '@/features/invoice/service';
+import { provisionalInvoiceNumber } from '@/features/invoice/invoice-number';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,5 +49,6 @@ export const GET = route(async (request) => {
     activity,
     canViewActivity,
     nextInvoiceNumber: nextNumber,
+    nextInvoiceNumberLabel: provisionalInvoiceNumber(nextNumber),
   });
 });

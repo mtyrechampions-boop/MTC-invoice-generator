@@ -108,6 +108,7 @@ let realPdf: Buffer;
 beforeAll(async () => {
   realPdf = await generateInvoicePdf({
     invoiceNumber: 1021,
+    invoiceNumberLabel: '03-12-26-1021',
     invoiceDateISO: '2026-12-03T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: { registrationNumber: 'AB12 CDE', vehicleModel: 'Ford Transit', colour: 'White' },
@@ -426,7 +427,7 @@ describe('the stored asset is labelled as a PDF', () => {
     expect(res.status).toBe(200);
     // The application names the file, so the old asset still downloads properly.
     expect(res.headers.get('content-disposition')).toContain(
-      `MTC-Invoice-${invoice!.invoiceNumber}.pdf`,
+      `MTC-Invoice-${invoice!.invoiceNumberFormatted}.pdf`,
     );
     expect(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
   }, 180_000);
@@ -446,7 +447,7 @@ describe('download headers', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
     expect(res.headers.get('content-disposition')).toBe(
-      `attachment; filename="MTC-Invoice-${invoice!.invoiceNumber}.pdf"`,
+      `attachment; filename="MTC-Invoice-${invoice!.invoiceNumberFormatted}.pdf"`,
     );
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('cache-control')).toContain('no-store');

@@ -4,7 +4,8 @@ import { Invoice } from '@/models/Invoice';
 import { EmailDelivery, type EmailDeliveryKind } from '@/models/EmailDelivery';
 import { getCompanySettings, toCompanyDetails } from '@/features/invoice/service';
 import { readInvoicePdf } from '@/features/invoice/pdf-storage';
-import { pdfFilename } from '@/lib/utils';
+import { pdfDownloadFilename } from '@/lib/utils';
+import { invoiceNumberLabel } from '@/features/invoice/invoice-number';
 import { recordAudit } from '@/lib/audit';
 import { assertProductionWritesAllowed } from '@/lib/write-guard';
 import type { SessionUser } from '@/lib/auth';
@@ -182,13 +183,16 @@ export async function sendInvoiceEmail(
 
   const company = toCompanyDetails(await getCompanySettings());
   const invoiceNumber = invoice.invoiceNumber ?? 0;
-  const attachmentFilename = pdfFilename(invoiceNumber);
+  // What the invoice calls itself -- the same string the attached PDF prints,
+  // so the message and the document can never name different invoices.
+  const numberLabel = invoiceNumberLabel(invoice) ?? `#${invoiceNumber}`;
+  const attachmentFilename = pdfDownloadFilename(numberLabel);
   // The logo travels inside the message, so it needs no public origin and
   // cannot 404. Null when the file cannot be read, and the template then falls
   // back to the company name in type rather than a broken image.
   const logo = await brandLogoAttachment();
   const { subject, html, text } = renderInvoiceEmail({
-    invoiceNumber,
+    invoiceNumberLabel: numberLabel,
     invoiceDateISO: new Date(invoice.invoiceDate).toISOString(),
     customerName: invoice.customerDetails?.name ?? '',
     registrationNumber: invoice.vehicleDetails?.registrationNumber ?? '',
@@ -210,6 +214,7 @@ export async function sendInvoiceEmail(
     delivery = await EmailDelivery.create({
       invoiceId: invoice._id,
       invoiceNumber: invoice.invoiceNumber ?? null,
+      invoiceNumberFormatted: invoice.invoiceNumberFormatted ?? null,
       customerName: invoice.customerDetails?.name ?? '',
       recipient,
       invoiceEmailSnapshot: snapshot,

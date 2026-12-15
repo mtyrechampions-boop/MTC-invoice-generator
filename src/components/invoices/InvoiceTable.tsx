@@ -64,7 +64,7 @@ function RowActions({
         href={`/dashboard/invoices/${row.id}`}
         className={ICON_BUTTON}
         title="View invoice"
-        aria-label={`View invoice ${row.invoiceNumber === null ? 'draft' : `#${row.invoiceNumber}`}`}
+        aria-label={`View invoice ${row.invoiceNumberLabel ?? 'draft'}`}
       >
         <Eye className="h-4 w-4" />
       </Link>
@@ -85,7 +85,7 @@ function RowActions({
           disabled={busy}
           className={`${ICON_BUTTON} disabled:opacity-50`}
           title="Correct / Reissue invoice"
-          aria-label={`Correct / Reissue invoice #${row.invoiceNumber ?? ''}`}
+          aria-label={`Correct / Reissue invoice ${row.invoiceNumberLabel ?? ''}`}
         >
           <FilePenLine className="h-4 w-4" />
         </button>
@@ -128,7 +128,7 @@ function RowActions({
           aria-label={
             row.status === 'draft'
               ? 'Delete draft'
-              : `Delete invoice #${row.invoiceNumber ?? ''}`
+              : `Delete invoice ${row.invoiceNumberLabel ?? ''}`
           }
         >
           <Trash2 className="h-4 w-4" />
@@ -302,10 +302,10 @@ export function InvoiceTable({
                   href={`/dashboard/invoices/${row.id}`}
                   className="font-semibold tnum hover:underline"
                 >
-                  {row.invoiceNumber === null ? (
+                  {row.invoiceNumberLabel === null ? (
                     <span className="text-muted-foreground">Draft</span>
                   ) : (
-                    `#${row.invoiceNumber}`
+                    row.invoiceNumberLabel
                   )}
                 </Link>
                 <p className="mt-0.5 truncate text-sm">
@@ -439,10 +439,10 @@ export function InvoiceTable({
               <TR key={row.id}>
                 <TD className="font-medium tnum whitespace-nowrap">
                   <Link href={`/dashboard/invoices/${row.id}`} className="hover:underline">
-                    {row.invoiceNumber === null ? (
+                    {row.invoiceNumberLabel === null ? (
                       <span className="text-muted-foreground">Draft</span>
                     ) : (
-                      `#${row.invoiceNumber}`
+                      row.invoiceNumberLabel
                     )}
                   </Link>
                 </TD>
@@ -515,7 +515,7 @@ export function InvoiceTable({
         description={
           pendingDelete?.status === 'draft'
             ? 'Drafts have no invoice number and are not part of the invoice record, so this cannot be undone.'
-            : `Are you sure you want to delete invoice #${pendingDelete?.invoiceNumber ?? ''}? It will be removed from the invoice history and the dashboard figures.`
+            : `Are you sure you want to delete invoice ${pendingDelete?.invoiceNumberLabel ?? ''}? It will be removed from the invoice history and the dashboard figures.`
         }
         footer={
           <>
@@ -536,7 +536,7 @@ export function InvoiceTable({
         {pendingDelete && pendingDelete.status !== 'draft' ? (
           <Alert tone="info">
             The record and its audit trail are kept, and a superadmin can restore it. Invoice
-            number {pendingDelete.invoiceNumber} is never reused.
+            number {pendingDelete.invoiceNumberLabel} is never reused.
           </Alert>
         ) : null}
       </Dialog>
@@ -546,7 +546,7 @@ export function InvoiceTable({
         onClose={() => {
           if (!correcting) setPendingCorrect(null);
         }}
-        title={`Correct / Reissue invoice #${pendingCorrect?.invoiceNumber ?? ''}?`}
+        title={`Correct / Reissue invoice ${pendingCorrect?.invoiceNumberLabel ?? ''}?`}
         description="Finalised invoices cannot be edited in place. Continuing will void the issued invoice (preserving its record, number and original PDF) and open a new replacement draft so you can make changes and issue the next invoice number."
         footer={
           <>

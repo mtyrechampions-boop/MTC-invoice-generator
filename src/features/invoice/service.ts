@@ -18,6 +18,7 @@ import {
   type StoredPdf,
 } from './pdf-storage';
 import { appendPdfRevision, toObjectIdOrNull } from './pdf-revisions';
+import { formatInvoiceNumber, invoiceNumberLabel } from './invoice-number';
 import { generateInvoicePdf } from '@/lib/pdf';
 import { recordAudit } from '@/lib/audit';
 import { pdfFilename } from '@/lib/utils';
@@ -241,6 +242,7 @@ export async function invoiceToRenderModel(invoice: InvoiceDoc): Promise<Invoice
 
   return {
     invoiceNumber: invoice.invoiceNumber ?? null,
+    invoiceNumberLabel: invoiceNumberLabel(invoice),
     invoiceDateISO: new Date(invoice.invoiceDate).toISOString(),
     company,
     vehicle: {
@@ -395,6 +397,7 @@ export async function createDraft(user: SessionUser, input: InvoiceDraftInput) {
 
   const invoice = await Invoice.create({
     invoiceNumber: null,
+    invoiceNumberFormatted: null,
     invoiceDate: new Date(`${input.invoiceDate}T00:00:00.000Z`),
     status: 'draft',
     vehicleDetails: input.vehicle,
@@ -725,8 +728,19 @@ export async function finaliseInvoice(
 
     allocatedNumber = await allocateInvoiceNumber(session ?? undefined);
 
+    /**
+     * One instant, used twice: it is both when the invoice was issued and the
+     * date inside its number. Reading the clock twice would let an invoice
+     * finalised at 23:59:59.998 carry a number dated the next day, and a
+     * number that disagrees with its own finalisedAt is not something anyone
+     * could explain to the customer holding it.
+     */
+    const issuedAt = new Date();
+    const formattedNumber = formatInvoiceNumber(allocatedNumber, issuedAt);
+
     invoice.set({
       invoiceNumber: allocatedNumber,
+      invoiceNumberFormatted: formattedNumber,
       invoiceDate: new Date(`${input.invoiceDate}T00:00:00.000Z`),
       status: 'finalised',
       companyDetailsSnapshot: snapshot,
@@ -745,7 +759,7 @@ export async function finaliseInvoice(
       calculationVatRateBasisPoints: config.vatRateBasisPoints,
       calculationVersion: result.engineVersion,
       finalisedBy: user.id,
-      finalisedAt: new Date(),
+      finalisedAt: issuedAt,
       updatedBy: user.id,
     });
     await invoice.save({ session: session ?? undefined });
@@ -832,6 +846,7 @@ export async function finaliseInvoice(
           $set: {
             status: previousStatus,
             invoiceNumber: null,
+            invoiceNumberFormatted: null,
             pdfFileId: null,
             pdfGeneratedAt: null,
             pdfStorage: null,
@@ -931,6 +946,7 @@ export async function duplicateInvoice(user: SessionUser, invoiceId: string) {
 
   const copy = await Invoice.create({
     invoiceNumber: null,
+    invoiceNumberFormatted: null,
     invoiceDate: new Date(),
     status: 'draft',
     vehicleDetails: source.vehicleDetails,

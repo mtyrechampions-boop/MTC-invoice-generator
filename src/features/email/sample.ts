@@ -27,6 +27,8 @@ export const SAMPLE_PAID_PENCE = 20_000;
 export const SAMPLE_BALANCE_PENCE = SAMPLE_TOTAL_PENCE - SAMPLE_PAID_PENCE;
 
 export const SAMPLE_INVOICE_NUMBER = 1001;
+/** The sample's number in the issued format, for the 15 January sample date. */
+export const SAMPLE_INVOICE_NUMBER_LABEL = '15-01-26-1001';
 export const SAMPLE_RECIPIENT = 'sample.customer@example.com';
 
 /** Built fresh each call so no caller can mutate a shared object. */
@@ -38,7 +40,7 @@ export function sampleEmailModel(options: {
   testNotice?: string | null;
 }): InvoiceEmailModel {
   return {
-    invoiceNumber: SAMPLE_INVOICE_NUMBER,
+    invoiceNumberLabel: SAMPLE_INVOICE_NUMBER_LABEL,
     invoiceDateISO: '2026-01-15T00:00:00.000Z',
     customerName: 'Sample Customer (Example Ltd.)',
     registrationNumber: 'SA99 MPL',

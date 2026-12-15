@@ -10,6 +10,7 @@ import {
 import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { InvoiceEditor } from '@/components/invoices/InvoiceEditor';
 import { toDateInputValue, todayUtc } from '@/lib/utils';
+import { provisionalInvoiceNumber } from '@/features/invoice/invoice-number';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +31,9 @@ export default async function NewInvoicePage() {
       initial={{
         invoiceId: null,
         invoiceNumber: null,
+        invoiceNumberLabel: null,
         nextInvoiceNumber: nextNumber,
+        nextInvoiceNumberLabel: provisionalInvoiceNumber(nextNumber),
         status: 'draft',
         vatRatesPercent: vat.vatRatesPercent,
         defaultVatRatePercent: vat.defaultVatRatePercent,

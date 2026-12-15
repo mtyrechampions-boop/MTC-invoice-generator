@@ -40,9 +40,20 @@ the CRM database.
 - **Duplicate** any invoice into a fresh draft.
 - **Audit trail** of every sign-in, invoice action, settings change and download.
 
-Invoice numbering starts at **#1021**: the counter is seeded at 1020 and
-incremented atomically, so numbers are sequential, never reused and never
-duplicated even under concurrent finalisation.
+Invoices are issued as **DD-MM-YY-SEQUENCE** — `15-12-26-1035` for the 1035th
+invoice, issued on 15 December 2026. The date is the day the number was
+allocated, in the business’s own time zone (Europe/London), and is fixed at
+that moment: editing, reopening, voiding or reprinting an invoice never changes
+its number.
+
+The sequence behind it is the original global counter, unchanged. It starts at
+**1021** (seeded at 1020) and is incremented atomically, so numbers are
+sequential, never reused and never duplicated even under concurrent
+finalisation. It is **not** reset daily, monthly or yearly: the date is a label
+on a single continuous sequence, not a per-day counter.
+
+Invoices issued before this format existed keep their original numbers and are
+still shown as **#1024**. Nothing is renamed, migrated or backfilled.
 
 ---
 

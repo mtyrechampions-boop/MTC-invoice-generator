@@ -5,6 +5,7 @@ import { Invoice } from '@/models/Invoice';
 import { AuditLog } from '@/models/AuditLog';
 import { CompanySettings } from '@/models/CompanySettings';
 import { INVOICE_NUMBER_SEED } from '@/models/InvoiceCounter';
+import { formatInvoiceNumber } from '@/features/invoice/invoice-number';
 import { GET as listInvoicesRoute, POST as createInvoice } from '@/app/api/invoices/route';
 import {
   GET as getInvoice, PUT as updateInvoice, DELETE as deleteInvoice,
@@ -236,6 +237,22 @@ describe('finalising', () => {
     expect(invoice!.status).toBe('finalised');
     expect(invoice!.invoiceNumber).toBe(1021);
     expect(invoice!.calculationRuleId).toBe('gross-is-value-plus-line-vat');
+
+    /**
+     * And the issued identifier is written in the same save, from the number
+     * above and the instant the invoice was finalised, in business time.
+     *
+     * Rebuilt here from the record rather than written out as a literal: the
+     * date part is whatever day the number was allocated on, and the thing
+     * worth pinning is that the stored string is exactly what the formatter
+     * produces for this invoice’s own sequence and finalisation instant --
+     * not that it says any particular date today.
+     */
+    expect(invoice!.invoiceNumberFormatted).toMatch(/^\d{2}-\d{2}-\d{2}-1021$/);
+    expect(invoice!.finalisedAt).toBeInstanceOf(Date);
+    expect(invoice!.invoiceNumberFormatted).toBe(
+      formatInvoiceNumber(1021, invoice!.finalisedAt as Date),
+    );
 
     /**
      * And the figures follow the shipped rule: each line's Gross is its Value

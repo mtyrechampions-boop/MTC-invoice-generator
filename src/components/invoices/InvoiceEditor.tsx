@@ -46,6 +46,18 @@ export interface EditorInitial {
   invoiceId: string | null;
   invoiceNumber: number | null;
   nextInvoiceNumber: number;
+  /**
+   * The number this draft would be issued as if it were finalised now, e.g.
+   * '15-12-26-1035'.
+   *
+   * A preview, computed on the server and shown as one. The sequence is not
+   * reserved by looking at it, and the date part is fixed at the moment of
+   * finalisation -- so a draft left open overnight is issued under the new
+   * day, which is why nothing here is stored or relied upon.
+   */
+  nextInvoiceNumberLabel: string;
+  /** What a reopened draft's own number prints as. Null for every draft. */
+  invoiceNumberLabel: string | null;
   status: 'draft' | 'finalised' | 'void';
   invoiceDate: string;
   vehicle: { registrationNumber: string; vehicleModel: string; colour: string };
@@ -115,6 +127,20 @@ export function emptyItem(defaultVatRatePercent?: string): EditorItem {
  * that shows as an em dash rather than as £0.00 -- a zero the server has not
  * said yet is a figure the user can act on, and this one has not been said.
  */
+/**
+ * The header height shared by the three cards in the first row.
+ *
+ * Their descriptions are not all one line -- "Section A" is, "Optional. Reuse a
+ * saved customer and vehicle instead of retyping them." is not -- so without
+ * this the first input of one card sat a line lower than the first input of the
+ * one beside it. 5.5rem is the two-line header measured: a 20px title, a 4px
+ * gap, two 16px lines and the 16px padding above and below.
+ *
+ * Only from md, which is where the cards are first side by side; stacked, the
+ * extra height would be nothing but a gap.
+ */
+const ROW_HEADER = 'md:min-h-[5.5rem]';
+
 function Figure({
   label,
   hint,
@@ -434,6 +460,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
   const previewModel: InvoiceRenderModel = React.useMemo(
     () => ({
       invoiceNumber: initial.invoiceNumber,
+      invoiceNumberLabel: initial.invoiceNumberLabel,
       invoiceDateISO: `${invoiceDate}T00:00:00.000Z`,
       company: initial.company,
       vehicle,
@@ -682,7 +709,8 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
           </h1>
           <p className="text-sm text-muted-foreground">
             This draft will be issued as{' '}
-            <span className="font-medium tnum">#{initial.nextInvoiceNumber}</span> when finalised.
+            <span className="font-medium tnum">{initial.nextInvoiceNumberLabel}</span> when
+            finalised.
             Numbers are allocated at finalisation, never before.
           </p>
         </div>
@@ -766,10 +794,15 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4">
-          {/* SECTION A + C + D */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {/*
+            SECTIONS A, B and C -- three cards, one row.
+
+            Three columns from lg. Two from md, with the third card spanning
+            both so the row never ends in a half-empty cell. One below that.
+          */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             <Card>
-              <CardHeader>
+              <CardHeader className={ROW_HEADER}>
                 <CardTitle>Invoice information</CardTitle>
                 <CardDescription>Section A</CardDescription>
               </CardHeader>
@@ -778,7 +811,10 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                   <Label htmlFor="invoiceNumber">Invoice number</Label>
                   <Input
                     id="invoiceNumber"
-                    value={initial.invoiceNumber ? `#${initial.invoiceNumber}` : `#${initial.nextInvoiceNumber} (on finalising)`}
+                    value={
+                      initial.invoiceNumberLabel ??
+                      `${initial.nextInvoiceNumberLabel} (on finalising)`
+                    }
                     readOnly
                     disabled
                     className="tnum"
@@ -811,7 +847,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
             </Card>
 
             <Card>
-              <CardHeader>
+              <CardHeader className={ROW_HEADER}>
                 <CardTitle>Customer record</CardTitle>
                 <CardDescription>
                   Optional. Reuse a saved customer and vehicle instead of retyping them.
@@ -828,12 +864,16 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
+            <Card className="md:col-span-2 lg:col-span-1">
+              <CardHeader className={ROW_HEADER}>
                 <CardTitle>Vehicle information</CardTitle>
                 <CardDescription>Section C</CardDescription>
               </CardHeader>
-              <CardContent className="grid gap-3">
+              {/*
+                Three across while the card spans the tablet row, stacked again
+                at lg where it is back to a third of the width.
+              */}
+              <CardContent className="grid gap-3 md:grid-cols-3 lg:grid-cols-1">
                 <div>
                   <Label htmlFor="reg">Registration number</Label>
                   <Input
@@ -876,13 +916,29 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                 </div>
               </CardContent>
             </Card>
+          </div>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Deliver to</CardTitle>
-                <CardDescription>Section D</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3">
+          {/*
+            SECTION D -- full width, and not a fourth cell in the row above.
+
+            It used to be the fourth child of a three-column grid, so it was
+            laid out in the first column of a second implicit row and left two
+            thirds of that row empty. It is a sibling of the row now, which is
+            what makes it span the content width.
+          */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Deliver to</CardTitle>
+              <CardDescription>Section D</CardDescription>
+            </CardHeader>
+            {/*
+              Two columns of equal height rather than three stacked fields and
+              a wide empty margin: the two single-line inputs share the first,
+              and the address -- the one field that wants the room -- takes the
+              second. Stacked below md, in the order the fields are read.
+            */}
+            <CardContent className="grid gap-3 md:grid-cols-2 md:gap-x-5">
+              <div className="grid content-start gap-3">
                 <div>
                   <Label htmlFor="custName">Customer name</Label>
                   <Input
@@ -914,30 +970,37 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                   />
                   <p className="hint">
                     Optional. If an address is entered, the invoice PDF is emailed here
-                    automatically once the invoice is issued. Leave it blank and nothing is sent.
+                    automatically once the invoice is issued. Leave it blank and nothing is
+                    sent.
                   </p>
                   <FieldError>
                     {showEmailError ? emailMessage : fields['customer.email']}
                   </FieldError>
                 </div>
-                <div>
-                  <Label htmlFor="custAddr">Customer address</Label>
-                  <Textarea
-                    id="custAddr"
-                    rows={4}
-                    value={customer.address}
-                    onChange={(e) => {
-                      setCustomer({ ...customer, address: e.target.value });
-                      touch();
-                    }}
-                    aria-invalid={Boolean(fields['customer.address'])}
-                  />
-                  <p className="hint">Multiple lines are kept as typed.</p>
-                  <FieldError>{fields['customer.address']}</FieldError>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+              </div>
+
+              {/*
+                A column, so the box grows to the height the two inputs beside
+                it set. rows={4} stays the floor, for the stacked layout.
+              */}
+              <div className="flex flex-col">
+                <Label htmlFor="custAddr">Customer address</Label>
+                <Textarea
+                  id="custAddr"
+                  rows={4}
+                  className="flex-1"
+                  value={customer.address}
+                  onChange={(e) => {
+                    setCustomer({ ...customer, address: e.target.value });
+                    touch();
+                  }}
+                  aria-invalid={Boolean(fields['customer.address'])}
+                />
+                <p className="hint">Multiple lines are kept as typed.</p>
+                <FieldError>{fields['customer.address']}</FieldError>
+              </div>
+            </CardContent>
+          </Card>
 
           {/* SECTION E — items */}
           <Card>
@@ -1126,7 +1189,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                   <thead className="border-y border-border bg-muted/50">
                     <tr>
                       <th className="w-10 px-2 py-2" />
-                      <th className="px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Part number</th>
+                      <th className="w-[22%] px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Part number</th>
                       <th className="px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Description</th>
                       <th className="w-24 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quantity</th>
                       <th className="w-28 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Price</th>
@@ -1268,8 +1331,9 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
           </Card>
 
           {/* SECTION F — payment */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
+          {/* SECTION F -- 5/8 and 3/8 of the row: 62.5% and 37.5%. */}
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-8">
+            <Card className="lg:col-span-5">
               <CardHeader>
                 <CardTitle>Payment information</CardTitle>
                 <CardDescription>Section F</CardDescription>
@@ -1312,7 +1376,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="lg:col-span-3">
               <CardHeader>
                 <CardTitle>Totals</CardTitle>
                 <CardDescription>Calculated on the server</CardDescription>
@@ -1445,7 +1509,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
         <dl className="space-y-1.5 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Invoice number</dt>
-            <dd className="font-medium tnum">#{initial.nextInvoiceNumber}</dd>
+            <dd className="font-medium tnum">{initial.nextInvoiceNumberLabel}</dd>
           </div>
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Customer</dt>

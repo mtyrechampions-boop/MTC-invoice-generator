@@ -18,6 +18,10 @@ import { Alert } from '@/components/ui';
 import { formatAmount, formatQuantity } from '@/lib/money';
 import { toDateInputValue } from '@/lib/utils';
 import { objectId } from '@/lib/validation';
+import {
+  invoiceNumberLabel,
+  provisionalInvoiceNumber,
+} from '@/features/invoice/invoice-number';
 
 export const dynamic = 'force-dynamic';
 
@@ -120,7 +124,9 @@ export default async function EditInvoicePage({
       initial={{
         invoiceId: String(invoice._id),
         invoiceNumber: invoice.invoiceNumber ?? null,
+        invoiceNumberLabel: invoiceNumberLabel(invoice),
         nextInvoiceNumber: nextNumber,
+        nextInvoiceNumberLabel: provisionalInvoiceNumber(nextNumber),
         status: 'draft',
         vatRatesPercent: vat.vatRatesPercent,
         defaultVatRatePercent: vat.defaultVatRatePercent,

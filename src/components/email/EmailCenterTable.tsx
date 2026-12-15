@@ -55,8 +55,8 @@ function kindLabel(row: Pick<DeliveryRow, 'kindLabel'>): string {
   return row.kindLabel;
 }
 
-function invoiceLabel(row: Pick<DeliveryRow, 'invoiceNumber'>): string {
-  return row.invoiceNumber ? `#${row.invoiceNumber}` : 'Invoice';
+function invoiceLabel(row: Pick<DeliveryRow, 'invoiceNumberLabel'>): string {
+  return row.invoiceNumberLabel ?? 'Invoice';
 }
 
 /** One label/value pair in the detail panel. Empty values are not drawn. */

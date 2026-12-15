@@ -81,6 +81,18 @@ const emailDeliverySchema = new Schema(
      */
     invoiceNumber: { type: Number, default: null },
 
+    /**
+     * The same number in the form it was issued as, e.g. '15-12-26-1035'.
+     *
+     * Snapshotted beside the sequence for the reason the sequence itself is:
+     * so a row names its invoice without a join and still names it after the
+     * invoice is soft-deleted. Null on every attempt recorded before the
+     * format existed, and on an attempt against an invoice issued before it --
+     * and the Email Center then shows '#1024', which is what that row's
+     * message actually said.
+     */
+    invoiceNumberFormatted: { type: String, default: null, trim: true, maxlength: 32 },
+
     /** Where this attempt was actually addressed. */
     recipient: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
 

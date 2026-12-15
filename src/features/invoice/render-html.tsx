@@ -95,7 +95,9 @@ export async function renderInvoiceHtml(model: InvoiceRenderModel): Promise<stri
 <head>
 <meta charset="utf-8">
 <title>${
-    model.invoiceNumber === null ? 'MTC Invoice (draft)' : `MTC Invoice ${model.invoiceNumber}`
+    model.invoiceNumberLabel === null
+      ? 'MTC Invoice (draft)'
+      : `MTC Invoice ${model.invoiceNumberLabel.replace(/^#/, '')}`
   }</title>
 <style>${fonts}</style>
 <style>${invoiceDocumentCss()}</style>

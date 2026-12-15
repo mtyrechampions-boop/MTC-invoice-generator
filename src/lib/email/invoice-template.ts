@@ -52,7 +52,13 @@ import { formatGBP } from '@/lib/money';
  */
 
 export interface InvoiceEmailModel {
-  invoiceNumber: number;
+  /**
+   * The invoice number exactly as the document shows it: '15-12-26-1035' for
+   * an invoice issued under the current format, '#1024' for one issued before
+   * it. A string, not a number, because the e-mail must agree with the PDF
+   * attached to it and the PDF prints what the invoice was issued as.
+   */
+  invoiceNumberLabel: string;
   invoiceDateISO: string;
   customerName: string;
   registrationNumber: string;
@@ -140,8 +146,8 @@ export function esc(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function invoiceEmailSubject(invoiceNumber: number): string {
-  return `Your Mobile Tyre Champions Invoice #${invoiceNumber}`;
+export function invoiceEmailSubject(invoiceNumberLabel: string): string {
+  return `Your Mobile Tyre Champions Invoice ${invoiceNumberLabel}`;
 }
 
 function formatDate(iso: string): string {
@@ -302,11 +308,11 @@ export function renderInvoiceEmailHtml(model: InvoiceEmailModel): string {
 <meta name="format-detection" content="telephone=no,address=no,email=no,date=no" />
 <meta name="color-scheme" content="light" />
 <meta name="supported-color-schemes" content="light" />
-<title>${esc(invoiceEmailSubject(model.invoiceNumber))}</title>
+<title>${esc(invoiceEmailSubject(model.invoiceNumberLabel))}</title>
 </head>
 <body style="margin:0;padding:0;background-color:${PAPER};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
 <!-- Preheader: the line a client shows beside the subject, hidden in the body. -->
-<div style="display:none;font-size:1px;color:${PAPER};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">Invoice #${model.invoiceNumber} from ${esc(companyName)} &mdash; ${esc(formatGBP(model.totalAmountPence))}. The PDF is attached.</div>
+<div style="display:none;font-size:1px;color:${PAPER};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">Invoice ${esc(model.invoiceNumberLabel)} from ${esc(companyName)} &mdash; ${esc(formatGBP(model.totalAmountPence))}. The PDF is attached.</div>
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${PAPER}" style="background-color:${PAPER};">
   <tr>
@@ -322,7 +328,7 @@ ${notice}
                 ${logoCell}
                 <td style="vertical-align:middle;">
                   <div style="font-family:${SANS};font-size:19px;line-height:25px;font-weight:bold;color:${ON_NAVY};">${esc(companyName)}</div>
-                  <div style="font-family:${SANS};font-size:13px;line-height:18px;color:${ON_NAVY_MUTED};letter-spacing:0.3px;">Invoice #${model.invoiceNumber}${date ? ` &middot; ${esc(date)}` : ''}</div>
+                  <div style="font-family:${SANS};font-size:13px;line-height:18px;color:${ON_NAVY_MUTED};letter-spacing:0.3px;">Invoice ${esc(model.invoiceNumberLabel)}${date ? ` &middot; ${esc(date)}` : ''}</div>
                 </td>
               </tr>
             </table>
@@ -356,7 +362,7 @@ ${amountBand}
               <tr>
                 <td style="padding:2px 0;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-${detailRow('Invoice number', `#${model.invoiceNumber}`)}
+${detailRow('Invoice number', model.invoiceNumberLabel)}
 ${date ? detailRule() + detailRow('Invoice date', date) : ''}
 ${vehicleLine ? detailRule() + detailRow('Vehicle', vehicleLine) : ''}
 ${detailRule()}
@@ -427,7 +433,7 @@ export function renderInvoiceEmailText(model: InvoiceEmailModel): string {
   }
 
   lines.push(companyName.toUpperCase());
-  lines.push(`Invoice #${model.invoiceNumber}${date ? ` - ${date}` : ''}`);
+  lines.push(`Invoice ${model.invoiceNumberLabel}${date ? ` - ${date}` : ''}`);
   lines.push('');
   lines.push(model.customerName ? `Dear ${model.customerName},` : 'Hello,');
   lines.push('');
@@ -440,7 +446,7 @@ export function renderInvoiceEmailText(model: InvoiceEmailModel): string {
   );
   lines.push('');
   lines.push('INVOICE DETAILS');
-  lines.push(`Invoice number: #${model.invoiceNumber}`);
+  lines.push(`Invoice number: ${model.invoiceNumberLabel}`);
   if (date) lines.push(`Invoice date:   ${date}`);
   const vehicleLine = [model.registrationNumber, model.vehicleModel].filter(Boolean).join(' - ');
   if (vehicleLine) lines.push(`Vehicle:        ${vehicleLine}`);
@@ -471,7 +477,7 @@ export function renderInvoiceEmailText(model: InvoiceEmailModel): string {
 
 export function renderInvoiceEmail(model: InvoiceEmailModel) {
   return {
-    subject: invoiceEmailSubject(model.invoiceNumber),
+    subject: invoiceEmailSubject(model.invoiceNumberLabel),
     html: renderInvoiceEmailHtml(model),
     text: renderInvoiceEmailText(model),
   };

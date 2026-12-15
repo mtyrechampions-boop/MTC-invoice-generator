@@ -17,7 +17,7 @@ import { appPath } from '@/lib/base-path';
  */
 export function InvoiceActions({
   invoiceId,
-  invoiceNumber,
+  invoiceNumberLabel,
   status,
   hasPdf,
   isDeleted,
@@ -26,7 +26,8 @@ export function InvoiceActions({
   canDeleteInvoice,
 }: {
   invoiceId: string;
-  invoiceNumber: number | null;
+  /** '15-12-26-1035', '#1024', or null for a draft. */
+  invoiceNumberLabel: string | null;
   status: 'draft' | 'finalised' | 'void';
   hasPdf: boolean;
   isDeleted: boolean;
@@ -156,7 +157,7 @@ export function InvoiceActions({
       router.refresh();
     });
 
-  const label = invoiceNumber ? `#${invoiceNumber}` : 'this draft';
+  const label = invoiceNumberLabel ?? 'this draft';
 
   return (
     <>
@@ -351,7 +352,7 @@ export function InvoiceActions({
         <Alert tone="info" className="mb-3">
           The record and its audit trail are kept, and a superadmin can restore it. The stored
           PDF is removed from Cloudinary; the copy in the database is retained, so a restored
-          invoice still has its document. Invoice number {invoiceNumber ?? '—'} is never reused.
+          invoice still has its document. Invoice number {invoiceNumberLabel ?? '—'} is never reused.
         </Alert>
         <Label htmlFor="deleteReason">Reason (optional)</Label>
         <Textarea

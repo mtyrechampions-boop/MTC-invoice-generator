@@ -22,6 +22,7 @@ import { resetRequestContext } from './stubs/next-headers';
 function sampleModel(overrides?: Partial<InvoiceRenderModel>): InvoiceRenderModel {
   return {
     invoiceNumber: 1021,
+    invoiceNumberLabel: '03-12-26-1021',
     invoiceDateISO: '2026-12-03T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: { registrationNumber: 'AB12 CDE', vehicleModel: 'Ford Transit', colour: 'White' },
@@ -238,7 +239,11 @@ describe('download access control', () => {
     const res = await downloadPdf(getRequest(`/api/invoices/${id}/pdf`), ctx({ id }));
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
-    expect(res.headers.get('content-disposition')).toContain('MTC-Invoice-1021.pdf');
+    // Named for the issued identifier, whose date part is whatever day the
+    // number was allocated on.
+    expect(res.headers.get('content-disposition')).toMatch(
+      /MTC-Invoice-\d{2}-\d{2}-\d{2}-1021\.pdf/,
+    );
     expect(res.headers.get('content-disposition')).toContain('attachment');
     // Must never be cached by a shared proxy or left on disk.
     expect(res.headers.get('cache-control')).toContain('private');

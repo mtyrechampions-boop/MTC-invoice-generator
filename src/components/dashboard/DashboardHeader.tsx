@@ -23,11 +23,20 @@ export function DashboardHeader({
   greeting,
   firstName,
   nextInvoiceNumber,
+  nextInvoiceNumberLabel,
   filter,
 }: {
   greeting: string;
   firstName: string;
+  /**
+   * The next sequence, and what it will print as.
+   *
+   * Both, because the band shows the issued form and the sequence is still
+   * what the counter holds -- keeping the raw number in the props means a
+   * caller that wants it has not lost it behind the formatting.
+   */
   nextInvoiceNumber: number;
+  nextInvoiceNumberLabel: string;
   /** The period control, rendered inside the band. */
   filter?: React.ReactNode;
 }) {
@@ -44,7 +53,7 @@ export function DashboardHeader({
           <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-surface-2 px-2 py-1 text-xs text-muted-foreground ring-1 ring-inset ring-border">
             <Hash className="h-3.5 w-3.5 shrink-0" aria-hidden />
             Next invoice number
-            <span className="font-semibold text-foreground tnum">{nextInvoiceNumber}</span>
+            <span className="font-semibold text-foreground tnum">{nextInvoiceNumberLabel}</span>
           </p>
         </div>
 

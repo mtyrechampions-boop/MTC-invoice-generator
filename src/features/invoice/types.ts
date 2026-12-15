@@ -52,6 +52,13 @@ export interface RenderItem {
 export interface InvoiceRenderModel {
   /** Null for a draft that has not been allocated a number yet. */
   invoiceNumber: number | null;
+  /**
+   * What the document prints as the invoice number: `15-12-26-1035` for an
+   * invoice issued under the current format, `#1024` for one issued before it,
+   * null for a draft. The template prints this and does not build it, so a
+   * reprint of an old invoice cannot acquire the new styling.
+   */
+  invoiceNumberLabel: string | null;
   invoiceDateISO: string;
   company: CompanyDetails;
   vehicle: VehicleDetails;
@@ -76,6 +83,8 @@ export interface InvoiceRenderModel {
 export interface InvoiceListRow {
   id: string;
   invoiceNumber: number | null;
+  /** `15-12-26-1035`, `#1024`, or null for a draft. See invoiceNumberLabel(). */
+  invoiceNumberLabel: string | null;
   invoiceDateISO: string;
   customerName: string;
   registrationNumber: string;

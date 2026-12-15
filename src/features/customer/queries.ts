@@ -4,6 +4,7 @@ import { connectToDatabase } from '@/lib/db';
 import { Customer } from '@/models/Customer';
 import { Vehicle, normaliseRegistration } from '@/models/Vehicle';
 import { Invoice } from '@/models/Invoice';
+import { invoiceNumberLabel } from '@/features/invoice/invoice-number';
 import { normalisePhone } from '@/models/Customer';
 import type { z } from 'zod';
 import type { customerQuerySchema, vehicleQuerySchema } from '@/lib/validation';
@@ -245,6 +246,8 @@ export async function customerFinancials(customerId: string): Promise<CustomerFi
 export interface InvoiceHistoryRow {
   id: string;
   invoiceNumber: number | null;
+  /** '15-12-26-1035', '#1024', or null for a draft. What the row prints. */
+  invoiceNumberLabel: string | null;
   invoiceDate: Date;
   status: string;
   totalAmountPence: number;
@@ -269,7 +272,9 @@ export async function customerInvoices(
   const filter = { customerId: new Types.ObjectId(customerId), deletedAt: null };
   const [docs, total] = await Promise.all([
     Invoice.find(filter)
-      .select('invoiceNumber invoiceDate status totalAmountPence amountPaidPence balanceDuePence vehicleDetails')
+      .select(
+        'invoiceNumber invoiceNumberFormatted invoiceDate status totalAmountPence amountPaidPence balanceDuePence vehicleDetails',
+      )
       .sort({ invoiceDate: -1, _id: -1 })
       .skip((page - 1) * pageSize)
       .limit(pageSize)
@@ -293,7 +298,9 @@ export async function vehicleInvoices(
   const filter = { vehicleId: new Types.ObjectId(vehicleId), deletedAt: null };
   const [docs, total] = await Promise.all([
     Invoice.find(filter)
-      .select('invoiceNumber invoiceDate status totalAmountPence amountPaidPence balanceDuePence vehicleDetails')
+      .select(
+        'invoiceNumber invoiceNumberFormatted invoiceDate status totalAmountPence amountPaidPence balanceDuePence vehicleDetails',
+      )
       .sort({ invoiceDate: -1, _id: -1 })
       .skip((page - 1) * pageSize)
       .limit(pageSize)
@@ -313,6 +320,10 @@ function toHistoryRow(d: Record<string, unknown>): InvoiceHistoryRow {
   return {
     id: String(d._id),
     invoiceNumber: (d.invoiceNumber as number | null) ?? null,
+    invoiceNumberLabel: invoiceNumberLabel({
+      invoiceNumber: (d.invoiceNumber as number | null) ?? null,
+      invoiceNumberFormatted: (d.invoiceNumberFormatted as string | null) ?? null,
+    }),
     invoiceDate: d.invoiceDate as Date,
     status: String(d.status ?? ''),
     totalAmountPence: Number(d.totalAmountPence ?? 0),

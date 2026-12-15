@@ -327,11 +327,23 @@ describe('finalising an invoice that carries an e-mail', () => {
     expect(mailbox).toHaveLength(1);
     const sent = mailbox[0];
     expect(sent.to).toBe('owner@example.com');
-    expect(sent.subject).toBe('Your Mobile Tyre Champions Invoice #1021');
+    /**
+     * Read back from the record rather than written out here: the date part of
+     * an invoice number is fixed when the number is allocated, so the only
+     * honest expectation is that the message names the invoice by the
+     * identifier the invoice itself was issued under.
+     */
+    const issued = await Invoice.findOne({ invoiceNumber: 1021 }).lean();
+    expect(issued?.invoiceNumberFormatted).toMatch(/^\d{2}-\d{2}-\d{2}-1021$/);
+    expect(sent.subject).toBe(
+      `Your Mobile Tyre Champions Invoice ${issued!.invoiceNumberFormatted}`,
+    );
 
     const attachment = sent.attachments?.[0];
     expect(attachment).toBeTruthy();
-    expect(attachment!.filename).toBe('MTC-Invoice-1021.pdf');
+    expect(attachment!.filename).toBe(
+      `MTC-Invoice-${issued!.invoiceNumberFormatted}.pdf`,
+    );
     // The real issued document, not a second rendering of it.
     expect(attachment!.content.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(attachment!.content.byteLength).toBeGreaterThan(1000);
@@ -988,7 +1000,7 @@ describe('the webhook', () => {
 // =========================================================================
 describe('the e-mail itself', () => {
   const model: InvoiceEmailModel = {
-    invoiceNumber: 1042,
+    invoiceNumberLabel: '03-12-26-1042',
     invoiceDateISO: '2026-12-03T00:00:00.000Z',
     customerName: 'Hampshire Haulage Ltd',
     registrationNumber: 'LR07 WZX',
@@ -1006,11 +1018,13 @@ describe('the e-mail itself', () => {
       logoPath: '/assets/mtc-logo.png',
     },
     publicOrigin: 'https://invoices.example.test',
-    attachmentFilename: 'MTC-Invoice-1042.pdf',
+    attachmentFilename: 'MTC-Invoice-03-12-26-1042.pdf',
   };
 
   it('uses the subject the specification asks for', () => {
-    expect(invoiceEmailSubject(1042)).toBe('Your Mobile Tyre Champions Invoice #1042');
+    expect(invoiceEmailSubject('03-12-26-1042')).toBe(
+      'Your Mobile Tyre Champions Invoice 03-12-26-1042',
+    );
   });
 
   it('prints the stored figures and derives none of them', () => {
@@ -1029,7 +1043,7 @@ describe('the e-mail itself', () => {
     for (const body of [html, text]) {
       expect(body).toContain('Mobile Tyre Champions');
       expect(body).toContain('LR07 WZX');
-      expect(body).toContain('MTC-Invoice-1042.pdf');
+      expect(body).toContain('MTC-Invoice-03-12-26-1042.pdf');
       expect(body).toContain('Thank you for choosing');
       expect(body).toContain('attached');
     }
@@ -1355,7 +1369,13 @@ describe('the Email Center', () => {
         }
       }
     })(filter);
-    expect([...keys].sort()).toEqual(['$or', '$regex', 'recipient', 'searchCustomerName']);
+    expect([...keys].sort()).toEqual([
+      '$or',
+      '$regex',
+      'invoiceNumberFormatted',
+      'recipient',
+      'searchCustomerName',
+    ]);
     // And the dollar is escaped, so it cannot act inside the pattern either.
     expect(JSON.stringify(filter)).toContain('\\$ne');
   });
@@ -1572,7 +1592,7 @@ describe('the admin test email', () => {
     // Fictional details only.
     expect(sent.html).toContain('Sample Customer (Example Ltd.)');
     expect(sent.html).toContain('SA99 MPL');
-    expect(sent.html).toContain('#1001');
+    expect(sent.html).toContain('15-01-26-1001');
 
     // A sample attachment, and a real PDF.
     const attachment = sent.attachments?.[0];
@@ -1759,7 +1779,7 @@ describe('the email template preview', () => {
 
   it('renders from the same template that sends real invoices', () => {
     const { html, text, subject } = renderInvoiceEmail(previewModel());
-    expect(subject).toBe('Your Mobile Tyre Champions Invoice #1001');
+    expect(subject).toBe('Your Mobile Tyre Champions Invoice 15-01-26-1001');
     expect(html).toContain('attached to this email');
     expect(text).toContain('attached to this email');
     // A real preview carries no test banner: the banner belongs to a test send.
@@ -2003,7 +2023,7 @@ describe('the one-off admin test of an existing invoice PDF', () => {
 /** The template's inputs, for the tests that are about the template alone. */
 function brandModel(): InvoiceEmailModel {
   return {
-    invoiceNumber: 1042,
+    invoiceNumberLabel: '03-12-26-1042',
     invoiceDateISO: '2026-12-03T00:00:00.000Z',
     customerName: 'Hampshire Haulage Ltd',
     registrationNumber: 'LR07 WZX',
@@ -2021,7 +2041,7 @@ function brandModel(): InvoiceEmailModel {
       logoPath: '/assets/mtc-logo.png',
     },
     publicOrigin: null,
-    attachmentFilename: 'MTC-Invoice-1042.pdf',
+    attachmentFilename: 'MTC-Invoice-03-12-26-1042.pdf',
   };
 }
 

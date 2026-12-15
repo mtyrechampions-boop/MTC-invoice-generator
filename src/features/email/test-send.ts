@@ -5,7 +5,8 @@ import { Invoice } from '@/models/Invoice';
 import { EmailDelivery } from '@/models/EmailDelivery';
 import { getCompanySettings, toCompanyDetails } from '@/features/invoice/service';
 import { readInvoicePdf } from '@/features/invoice/pdf-storage';
-import { pdfFilename } from '@/lib/utils';
+import { pdfDownloadFilename } from '@/lib/utils';
+import { invoiceNumberLabel } from '@/features/invoice/invoice-number';
 import { recordAudit } from '@/lib/audit';
 import { assertProductionWritesAllowed } from '@/lib/write-guard';
 import type { SessionUser } from '@/lib/auth';
@@ -333,6 +334,7 @@ export async function sendInvoicePdfAsAdminTest(options: {
   }
 
   const invoiceNumber = invoice.invoiceNumber ?? null;
+  const numberLabel = invoiceNumberLabel(invoice);
   const revisions = (invoice.pdfRevisions ?? []) as Array<{ revision: number; gridFsFileId: unknown }>;
   const tracked = revisions.find((r) => String(r.gridFsFileId) === String(invoice.pdfFileId));
   const pdfRevision =
@@ -354,13 +356,13 @@ export async function sendInvoicePdfAsAdminTest(options: {
 
   const company = toCompanyDetails(await getCompanySettings());
   const adminLogo = await brandLogoAttachment();
-  const subject = `[ADMIN TEST] Mobile Tyre Champions Invoice #${invoiceNumber ?? ''}`.trim();
-  const attachmentFilename = pdfFilename(invoiceNumber ?? 0);
+  const subject = `[ADMIN TEST] Mobile Tyre Champions Invoice ${numberLabel ?? ''}`.trim();
+  const attachmentFilename = pdfDownloadFilename(numberLabel);
 
   // The real template, with the invoice's own stored figures. Nothing is
   // recalculated here: the pence integers are read straight off the record.
   const model: InvoiceEmailModel = {
-    invoiceNumber: invoiceNumber ?? 0,
+    invoiceNumberLabel: numberLabel ?? '',
     invoiceDateISO: new Date(invoice.invoiceDate).toISOString(),
     customerName: invoice.customerDetails?.name ?? '',
     registrationNumber: invoice.vehicleDetails?.registrationNumber ?? '',

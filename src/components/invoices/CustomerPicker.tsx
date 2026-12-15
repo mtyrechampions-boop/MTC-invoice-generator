@@ -234,8 +234,16 @@ export function CustomerPicker({
   // ------------------------------------------------------------------ search
   return (
     <div className="rounded-lg border border-dashed border-border p-3 sm:p-4">
+      {/*
+        basis-[15rem] rather than flex-1 alone. The row already wrapped, but a
+        flex item that is allowed to shrink to nothing never reaches the point
+        of wrapping: inside a third-width card the field was squeezed to about
+        a hundred pixels and the placeholder was clipped to "Name, phor". With
+        a basis, the button drops to the next line instead and the field keeps
+        its width.
+      */}
       <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-[15rem]">
           <Label htmlFor="customer-search">Find a saved customer</Label>
           <div className="relative mt-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

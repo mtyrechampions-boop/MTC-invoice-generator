@@ -60,6 +60,7 @@ export function sampleInvoice(showsVat: boolean, items: RenderItem[]): InvoiceRe
   const amountPaidPence = 10_000;
   return {
     invoiceNumber: 9001,
+    invoiceNumberLabel: '09-12-26-9001',
     invoiceDateISO: '2026-12-09T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: {

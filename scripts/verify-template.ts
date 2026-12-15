@@ -55,6 +55,7 @@ function suppliedTemplateModel(): InvoiceRenderModel {
   const grossPence = valuePence + vatPence; // 200.00, as printed.
   return {
     invoiceNumber: 122601,
+    invoiceNumberLabel: '03-12-26-122601',
     invoiceDateISO: '2026-12-03T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: { registrationNumber: 'HV220ZJ', vehicleModel: 'Ford Transit', colour: '' },

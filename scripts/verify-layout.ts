@@ -65,6 +65,7 @@ function model(overrides: Partial<InvoiceRenderModel> = {}): InvoiceRenderModel 
   const totalAmountPence = items.reduce((s, i) => s + i.grossPence, 0);
   return {
     invoiceNumber: 9001,
+    invoiceNumberLabel: '09-12-26-9001',
     invoiceDateISO: '2026-12-09T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: { registrationNumber: 'HV22 0ZJ', vehicleModel: 'Ford Transit', colour: 'White' },

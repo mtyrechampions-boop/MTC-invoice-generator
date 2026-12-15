@@ -78,6 +78,23 @@ const invoiceSchema = new Schema(
      * never reused, including when an invoice is later voided.
      */
     invoiceNumber: { type: Number, default: null, min: 1 },
+
+    /**
+     * The number as it was issued to the customer: DD-MM-YY-SEQUENCE, e.g.
+     * '15-12-26-1035'.
+     *
+     * Written once, in the same save that allocates invoiceNumber, from the
+     * sequence above and the instant of allocation in business time. Never
+     * recomputed: an invoice that has gone to a customer keeps the identifier
+     * it went out with, whatever the formatting code does afterwards.
+     *
+     * Null on every invoice issued before the format existed, and on every
+     * draft. No default and nothing backfilled, for the same reason the VAT
+     * snapshot has none -- a default would hand a formatted number, built from
+     * today, to invoices that were never issued with one. Absent stays absent,
+     * and invoiceNumberLabel reads it as '#1024'.
+     */
+    invoiceNumberFormatted: { type: String, default: null, trim: true, maxlength: 32 },
     invoiceDate: { type: Date, required: true },
     status: { type: String, required: true, enum: INVOICE_STATUSES, default: 'draft', index: true },
 
@@ -292,6 +309,20 @@ invoiceSchema.index(
     unique: true,
     name: 'uniq_invoice_number',
     partialFilterExpression: { invoiceNumber: { $type: 'number' } },
+  },
+);
+// The issued identifier is unique too. Redundant in arithmetic -- the sequence
+// it ends in is already unique above -- and kept because this is the string the
+// business and the customer call the invoice by, and the cheapest honest proof
+// that no two invoices can answer to it is the database refusing the second
+// one. Partial, so drafts and pre-format invoices share a null without
+// colliding.
+invoiceSchema.index(
+  { invoiceNumberFormatted: 1 },
+  {
+    unique: true,
+    name: 'uniq_invoice_number_formatted',
+    partialFilterExpression: { invoiceNumberFormatted: { $type: 'string' } },
   },
 );
 invoiceSchema.index({ invoiceDate: -1 }, { name: 'invoice_date' });

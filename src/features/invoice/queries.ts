@@ -2,6 +2,7 @@ import 'server-only';
 import type { FilterQuery } from 'mongoose';
 import { connectToDatabase } from '@/lib/db';
 import { Invoice, type InvoiceDoc } from '@/models/Invoice';
+import { invoiceNumberLabel } from './invoice-number';
 import { roleHas } from '@/lib/permissions';
 import { User } from '@/models/User';
 import type { InvoiceListRow } from './types';
@@ -51,6 +52,14 @@ export function buildInvoiceFilter(
     const or: FilterQuery<InvoiceDoc>[] = [
       { searchCustomerName: { $regex: safe } },
       { searchRegistration: { $regex: safe.replace(/\s+/g, '') } },
+      /**
+       * The issued identifier, as text. Typing the whole thing
+       * ('15-12-26-1035'), the sequence on its own ('1035') or the day the
+       * invoice was issued ('15-12-26') all find it, because all three are
+       * substrings of what is stored. Pre-format invoices carry null here and
+       * are matched by the numeric clause below, exactly as before.
+       */
+      { invoiceNumberFormatted: { $regex: safe } },
     ];
     if (Number.isInteger(asNumber) && asNumber > 0) or.push({ invoiceNumber: asNumber });
     filter.$or = or;
@@ -238,6 +247,7 @@ export async function listInvoices(
     rows: docs.map((d) => ({
       id: String(d._id),
       invoiceNumber: d.invoiceNumber ?? null,
+      invoiceNumberLabel: invoiceNumberLabel(d),
       invoiceDateISO: new Date(d.invoiceDate).toISOString(),
       customerName: d.customerDetails?.name ?? '',
       registrationNumber: d.vehicleDetails?.registrationNumber ?? '',
@@ -530,6 +540,8 @@ export interface ActivityEntry {
   actorName: string;
   invoiceId: string | null;
   invoiceNumber: number | null;
+  /** `15-12-26-1035`, `#1024`, or null. What the feed prints. */
+  invoiceNumberLabel: string | null;
   timestampISO: string;
 }
 
@@ -583,10 +595,13 @@ export async function recentActivity(limit = 8): Promise<ActivityEntry[]> {
 
   const [actors, invoices] = await Promise.all([
     User.find({ _id: { $in: actorIds } }).select('name').lean(),
-    Invoice.find({ _id: { $in: invoiceIds } }).select('invoiceNumber').lean(),
+    Invoice.find({ _id: { $in: invoiceIds } })
+      .select('invoiceNumber invoiceNumberFormatted')
+      .lean(),
   ]);
   const nameById = new Map(actors.map((u) => [String(u._id), u.name]));
   const numberById = new Map(invoices.map((i) => [String(i._id), i.invoiceNumber ?? null]));
+  const labelById = new Map(invoices.map((i) => [String(i._id), invoiceNumberLabel(i)]));
 
   return entries.map((e) => ({
     id: String(e._id),
@@ -596,6 +611,7 @@ export async function recentActivity(limit = 8): Promise<ActivityEntry[]> {
     actorName: (e.userId && nameById.get(String(e.userId))) || e.userEmail || 'System',
     invoiceId: e.invoiceId ? String(e.invoiceId) : null,
     invoiceNumber: e.invoiceId ? (numberById.get(String(e.invoiceId)) ?? null) : null,
+    invoiceNumberLabel: e.invoiceId ? (labelById.get(String(e.invoiceId)) ?? null) : null,
     timestampISO: new Date(e.timestamp).toISOString(),
   }));
 }

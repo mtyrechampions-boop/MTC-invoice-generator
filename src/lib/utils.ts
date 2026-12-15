@@ -42,9 +42,33 @@ export function formatDateTime(date: Date | string): string {
   }).format(d);
 }
 
-/** MTC-Invoice-1021.pdf */
+/**
+ * The name the stored file is held under: MTC-Invoice-1021.pdf.
+ *
+ * Keyed on the SEQUENCE, not on the issued identifier, and deliberately so.
+ * This is a storage key -- it names bytes already in GridFS, next to the
+ * Cloudinary public id built from the same number -- and renaming what is
+ * already stored is not something a formatting change gets to do. What the
+ * customer sees when they save the file is pdfDownloadFilename().
+ */
 export function pdfFilename(invoiceNumber: number): string {
   return `MTC-Invoice-${invoiceNumber}.pdf`;
+}
+
+/**
+ * The name a download or an e-mail attachment arrives under:
+ * MTC-Invoice-15-12-26-1035.pdf, or MTC-Invoice-1024.pdf for an invoice
+ * issued before the format existed.
+ *
+ * Takes the label, strips the '#' a legacy label carries (a hash in a filename
+ * is a fragment delimiter in a URL and an awkward character in a shell), and
+ * keeps nothing else that could travel: anything outside digits, letters and
+ * dashes is dropped, so no value reaching here can put a path separator or a
+ * quote into a Content-Disposition header.
+ */
+export function pdfDownloadFilename(label: string | null): string {
+  const safe = (label ?? '').replace(/[^0-9A-Za-z-]/g, '');
+  return safe ? `MTC-Invoice-${safe}.pdf` : 'MTC-Invoice.pdf';
 }
 
 /**

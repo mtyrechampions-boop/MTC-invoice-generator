@@ -26,6 +26,7 @@ import type { InvoiceRenderModel } from '@/features/invoice/types';
 function vatModel(overrides?: Partial<InvoiceRenderModel>): InvoiceRenderModel {
   return {
     invoiceNumber: 1024,
+    invoiceNumberLabel: '04-12-26-1024',
     invoiceDateISO: '2026-12-04T00:00:00.000Z',
     company: { ...TEMPLATE_DEFAULTS },
     vehicle: { registrationNumber: 'HV22 0ZJ', vehicleModel: 'Ford Transit', colour: 'White' },

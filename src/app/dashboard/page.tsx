@@ -8,6 +8,10 @@ import {
   DEFAULT_DASHBOARD_RANGE,
 } from '@/features/invoice/queries';
 import { peekNextInvoiceNumber, getCalculationConfig } from '@/features/invoice/service';
+import {
+  BUSINESS_TIME_ZONE,
+  provisionalInvoiceNumber,
+} from '@/features/invoice/invoice-number';
 import { Alert } from '@/components/ui';
 import { DashboardLive, type DashboardData } from '@/components/dashboard/DashboardLive';
 import { EmailActivityCard } from '@/components/dashboard/EmailActivityCard';
@@ -25,7 +29,7 @@ function greeting(): string {
     new Intl.DateTimeFormat('en-GB', {
       hour: 'numeric',
       hour12: false,
-      timeZone: 'Europe/London',
+      timeZone: BUSINESS_TIME_ZONE,
     }).format(new Date()),
   );
   if (hour < 12) return 'Good morning';
@@ -66,6 +70,7 @@ export default async function DashboardPage() {
     activity,
     canViewActivity,
     nextInvoiceNumber: nextNumber,
+    nextInvoiceNumberLabel: provisionalInvoiceNumber(nextNumber),
   };
 
   return (

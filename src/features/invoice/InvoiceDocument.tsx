@@ -269,7 +269,13 @@ function Letterhead({ model }: { model: InvoiceRenderModel }) {
   const { company } = model;
   const modern = model.showsVat;
   const label = modern ? LABELS.modern : LABELS.legacy;
-  const invoiceNumberStr = model.invoiceNumber === null ? '' : `#${model.invoiceNumber}`;
+  /**
+   * Printed exactly as the model gives it: '15-12-26-1035' for an invoice
+   * issued under the current format, '#1024' for one issued before it, empty
+   * for a draft that has no number yet. The template does not build the string,
+   * so reprinting a 2025 invoice cannot restyle its number.
+   */
+  const invoiceNumberStr = model.invoiceNumberLabel ?? '';
   const dateStr = formatInvoiceDate(model.invoiceDateISO);
   /**
    * Conditional on the company record actually having a VAT number. Printing

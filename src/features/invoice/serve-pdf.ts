@@ -8,7 +8,8 @@ import { Invoice } from '@/models/Invoice';
 import { getPdfFileInfo } from '@/lib/gridfs';
 import { readInvoicePdf } from './pdf-storage';
 import { recordAudit } from '@/lib/audit';
-import { pdfFilename } from '@/lib/utils';
+import { pdfDownloadFilename } from '@/lib/utils';
+import { invoiceNumberLabel } from './invoice-number';
 
 /**
  * Serving a stored invoice PDF, for both the download and the preview routes.
@@ -111,7 +112,9 @@ export async function serveStoredInvoicePdf(
     return fail('The stored file is not a valid PDF, so it was not served.', 502);
   }
 
-  const baseFilename = pdfFilename(invoice.invoiceNumber ?? 0);
+  // Named for what the invoice was issued as, not for its storage key: this is
+  // the name that lands in the customer’s Downloads folder.
+  const baseFilename = pdfDownloadFilename(invoiceNumberLabel(invoice));
   const filename =
     requestedRevision !== undefined
       ? baseFilename.replace(/\.pdf$/i, `-r${requestedRevision}.pdf`)

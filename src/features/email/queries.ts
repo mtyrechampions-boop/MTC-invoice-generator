@@ -15,6 +15,7 @@ import type { z } from 'zod';
 import type { emailQuerySchema } from '@/lib/validation';
 import { Invoice } from '@/models/Invoice';
 import { User } from '@/models/User';
+import { invoiceNumberLabel } from '@/features/invoice/invoice-number';
 
 /**
  * Reading the delivery history.
@@ -32,6 +33,8 @@ export interface DeliveryRow {
   /** Empty string on an administrator's test, which has no invoice. */
   invoiceId: string;
   invoiceNumber: number | null;
+  /** '15-12-26-1035', '#1024', or null. What the row prints. */
+  invoiceNumberLabel: string | null;
   customerName: string;
   recipient: string;
   invoiceEmailSnapshot: string;
@@ -54,6 +57,7 @@ type RawDelivery = {
   _id: unknown;
   invoiceId: unknown;
   invoiceNumber?: number | null;
+  invoiceNumberFormatted?: string | null;
   customerName?: string;
   recipient: string;
   invoiceEmailSnapshot?: string;
@@ -76,6 +80,7 @@ function toRow(d: RawDelivery): DeliveryRow {
     id: String(d._id),
     invoiceId: d.invoiceId ? String(d.invoiceId) : '',
     invoiceNumber: d.invoiceNumber ?? null,
+    invoiceNumberLabel: invoiceNumberLabel(d),
     customerName: d.customerName ?? '',
     recipient: d.recipient,
     invoiceEmailSnapshot: d.invoiceEmailSnapshot ?? '',
@@ -216,6 +221,8 @@ export interface EmailActivityRow {
   id: string;
   invoiceId: string;
   invoiceNumber: number | null;
+  /** '15-12-26-1035', '#1024', or null. What the panel prints. */
+  invoiceNumberLabel: string | null;
   recipient: string;
   status: EmailDeliveryStatus;
   statusLabel: string;
@@ -231,7 +238,7 @@ export async function recentEmailActivity(limit = 6): Promise<EmailActivityRow[]
   const docs = await EmailDelivery.find({})
     .sort({ attemptedAt: -1, _id: -1 })
     .limit(limit)
-    .select('invoiceId invoiceNumber recipient status kind attemptedAt')
+    .select('invoiceId invoiceNumber invoiceNumberFormatted recipient status kind attemptedAt')
     .lean();
 
   return (docs as unknown as RawDelivery[]).map((d) => {
@@ -241,6 +248,7 @@ export async function recentEmailActivity(limit = 6): Promise<EmailActivityRow[]
       id: String(d._id),
       invoiceId: d.invoiceId ? String(d.invoiceId) : '',
       invoiceNumber: d.invoiceNumber ?? null,
+      invoiceNumberLabel: invoiceNumberLabel(d),
       recipient: d.recipient,
       status,
       statusLabel: EMAIL_STATUS_LABELS[status] ?? status,
@@ -287,6 +295,12 @@ export function buildEmailFilter(query: EmailQuery): FilterQuery<EmailDeliveryDo
       // `recipient` is stored lowercased by the schema, so the lowercased
       // search term matches it directly and no second mirror field is needed.
       { recipient: { $regex: safe } },
+      /**
+       * The issued identifier, as text, exactly as the invoice history
+       * searches it: the whole number, the sequence alone, or the day's
+       * date all match, because each is a substring of what is stored.
+       */
+      { invoiceNumberFormatted: { $regex: safe } },
     ];
     if (Number.isInteger(asNumber) && asNumber > 0) or.push({ invoiceNumber: asNumber });
     filter.$or = or;

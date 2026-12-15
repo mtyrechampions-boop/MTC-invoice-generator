@@ -23,6 +23,7 @@ import { buttonVariants } from '@/components/ui/variants';
 import { formatGBP } from '@/lib/money';
 import { formatDateTime, formatInvoiceDate, formatBytes } from '@/lib/utils';
 import { objectId } from '@/lib/validation';
+import { invoiceNumberLabel } from '@/features/invoice/invoice-number';
 import { appPath } from '@/lib/base-path';
 
 export const dynamic = 'force-dynamic';
@@ -119,6 +120,7 @@ export default async function InvoiceDetailsPage({
 
   const rule = CALCULATION_RULES[invoice.calculationRuleId as CalculationRuleId];
   const status = invoice.status as 'draft' | 'finalised' | 'void';
+  const numberLabel = invoiceNumberLabel(invoice);
 
   return (
     <div className="mx-auto max-w-[1200px]">
@@ -126,7 +128,7 @@ export default async function InvoiceDetailsPage({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight tnum">
-              {invoice.invoiceNumber ? `Invoice #${invoice.invoiceNumber}` : 'Draft invoice'}
+              {numberLabel ? `Invoice ${numberLabel}` : 'Draft invoice'}
             </h1>
             {status === 'void' ? (
               <Badge tone="danger">Void</Badge>
@@ -154,7 +156,7 @@ export default async function InvoiceDetailsPage({
         <Alert
           tone="success"
           className="mb-4"
-          title={`Invoice #${invoice.invoiceNumber} successfully finalised`}
+          title={`Invoice ${numberLabel ?? ''} successfully finalised`}
         >
           <p>
             The invoice has been generated, compressed and stored. It can no longer be edited —
@@ -203,7 +205,7 @@ export default async function InvoiceDetailsPage({
       <div className="mb-4">
         <InvoiceActions
           invoiceId={id}
-          invoiceNumber={invoice.invoiceNumber ?? null}
+          invoiceNumberLabel={numberLabel}
           status={status}
           hasPdf={Boolean(invoice.pdfFileId || invoice.pdfStorage?.publicId)}
           isDeleted={Boolean(invoice.deletedAt)}

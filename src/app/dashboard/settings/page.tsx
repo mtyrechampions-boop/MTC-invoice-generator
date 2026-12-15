@@ -9,6 +9,7 @@ import { CALCULATION_RULES } from '@/features/calculations/engine';
 import { MAX_PDF_BYTES } from '@/features/invoice/pdf-compress';
 import { isCloudinaryConfigured, CLOUDINARY_FOLDER } from '@/lib/cloudinary';
 import { INVOICE_NUMBER_SEED } from '@/models/InvoiceCounter';
+import { provisionalInvoiceNumber } from '@/features/invoice/invoice-number';
 import { SettingsForm } from '@/components/settings/SettingsForm';
 import { VatSettingsForm } from '@/components/settings/VatSettingsForm';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, Badge } from '@/components/ui';
@@ -94,6 +95,12 @@ export default async function SettingsPage() {
    */
   const nextNumber = await peekNextInvoiceNumber();
   const lastAllocated = nextNumber - 1 > INVOICE_NUMBER_SEED ? nextNumber - 1 : null;
+  /**
+   * The same number in the form it will be issued as. A preview: the date
+   * part is fixed when the number is allocated, so an invoice finalised
+   * tomorrow carries tomorrow.
+   */
+  const nextNumberLabel = provisionalInvoiceNumber(nextNumber);
 
   /**
    * The configured rates, as percentage strings, with the default guaranteed to
@@ -222,8 +229,8 @@ export default async function SettingsPage() {
               <dl className="grid">
                 <Fact
                   label="Next invoice number"
-                  value={<span className="tnum">#{nextNumber}</span>}
-                  note="The next invoice to be finalised will take this number."
+                  value={<span className="tnum">{nextNumberLabel}</span>}
+                  note={`Day, month, year and sequence. The next invoice to be finalised takes sequence ${nextNumber}; its date is set when it is issued.`}
                 />
                 <Fact
                   label="Last number allocated"
@@ -320,7 +327,7 @@ export default async function SettingsPage() {
                   label="Download filename"
                   value={
                     <span className="break-all font-mono text-xs">
-                      MTC-Invoice-{nextNumber}.pdf
+                      MTC-Invoice-{nextNumberLabel}.pdf
                     </span>
                   }
                   note="The application names the file from the invoice number, whatever the storage provider calls it."

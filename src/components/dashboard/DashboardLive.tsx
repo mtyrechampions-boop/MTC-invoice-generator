@@ -41,6 +41,8 @@ export interface DashboardData {
   activity: ActivityEntry[];
   canViewActivity: boolean;
   nextInvoiceNumber: number;
+  /** What that number will print as, e.g. 15-12-26-1035. */
+  nextInvoiceNumberLabel: string;
 }
 
 /** How often the figures are re-read from the database. */
@@ -160,6 +162,7 @@ export function DashboardLive({
         greeting={greeting}
         firstName={firstName}
         nextInvoiceNumber={data.nextInvoiceNumber}
+        nextInvoiceNumberLabel={data.nextInvoiceNumberLabel}
         filter={
           <DashboardDateFilter value={range} onChange={chooseRange} disabled={refreshing} />
         }
@@ -374,12 +377,12 @@ export function DashboardLive({
                     <p className="text-sm">
                       <span className="font-medium">{entry.actorName}</span>{' '}
                       <span className="text-muted-foreground">{entry.description}</span>{' '}
-                      {entry.invoiceNumber !== null ? (
+                      {entry.invoiceNumberLabel !== null ? (
                         <Link
                           href={`/dashboard/invoices/${entry.invoiceId}`}
                           className="font-medium text-primary hover:underline tnum"
                         >
-                          #{entry.invoiceNumber}
+                          {entry.invoiceNumberLabel}
                         </Link>
                       ) : null}
                     </p>

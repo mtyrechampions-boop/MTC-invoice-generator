@@ -169,14 +169,18 @@ describe('Phase 2: PDF Revision Tracking & Safe Backfill', () => {
     // Current download & historical revision downloads both work cleanly
     const currentDl = await downloadRoute(getRequest(`/api/invoices/${id}/download`), ctx({ id }));
     expect(currentDl.status).toBe(200);
-    expect(currentDl.headers.get('content-disposition')).toContain('MTC-Invoice-1021.pdf');
+    expect(currentDl.headers.get('content-disposition')).toMatch(
+      /MTC-Invoice-\d{2}-\d{2}-\d{2}-1021\.pdf/,
+    );
 
     const rev1Dl = await downloadRoute(
       getRequest(`/api/invoices/${id}/download?revision=1`),
       ctx({ id }),
     );
     expect(rev1Dl.status).toBe(200);
-    expect(rev1Dl.headers.get('content-disposition')).toContain('MTC-Invoice-1021-r1.pdf');
+    expect(rev1Dl.headers.get('content-disposition')).toMatch(
+      /MTC-Invoice-\d{2}-\d{2}-\d{2}-1021-r1\.pdf/,
+    );
 
     const missingRev = await pdfGetRoute(
       getRequest(`/api/invoices/${id}/pdf?revision=99`),

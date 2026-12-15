@@ -140,7 +140,7 @@ export function EmailActivityCard({
                         href={`/dashboard/invoices/${row.invoiceId}`}
                         className="text-sm font-medium tabular-nums underline-offset-2 hover:underline"
                       >
-                        {row.invoiceNumber ? `#${row.invoiceNumber}` : 'Invoice'}
+                        {row.invoiceNumberLabel ?? 'Invoice'}
                       </Link>
                     ) : (
                       <span className="text-sm font-medium text-muted-foreground">Test email</span>
