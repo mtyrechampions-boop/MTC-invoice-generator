@@ -39,6 +39,15 @@ import { GET as invoiceEmailHistory, POST as sendInvoiceEmailRoute } from '@/app
 import { GET as emailCenterList } from '@/app/api/emails/route';
 import { GET as emailCenterDetail } from '@/app/api/emails/[id]/route';
 import { POST as sendTestEmailRoute } from '@/app/api/emails/test/route';
+import { GET as listHistoricalRoute } from '@/app/api/historical-invoices/route';
+import { POST as uploadHistoricalRoute } from '@/app/api/historical-invoices/upload/route';
+import { POST as importHistoricalRoute } from '@/app/api/historical-invoices/import/route';
+import {
+  GET as getHistoricalRoute,
+  PATCH as patchHistoricalRoute,
+  DELETE as deleteHistoricalRoute,
+} from '@/app/api/historical-invoices/[id]/route';
+import { GET as downloadHistoricalRoute } from '@/app/api/historical-invoices/[id]/download/route';
 
 import {
   resetDatabase, createTestUser, confirmCalculationRule, unconfirmCalculationRule,
@@ -101,6 +110,13 @@ const ANONYMOUS_COVERAGE = [
   'emails:GET',
   'emails/[id]:GET',
   'emails/test:POST',
+  'historical-invoices:GET',
+  'historical-invoices/upload:POST',
+  'historical-invoices/import:POST',
+  'historical-invoices/[id]:GET',
+  'historical-invoices/[id]:PATCH',
+  'historical-invoices/[id]:DELETE',
+  'historical-invoices/[id]/download:GET',
 ];
 
 afterAll(async () => {
@@ -175,6 +191,13 @@ describe('every API route refuses an anonymous caller', () => {
       ['GET emails', emailCenterList(getRequest('/api/emails'))],
       ['GET emails/:id', emailCenterDetail(getRequest(`/api/emails/${SOME_ID}`), ctx({ id: SOME_ID }))],
       ['POST emails/test', sendTestEmailRoute(jsonRequest('/api/emails/test', { recipient: 'nobody@example.com' }))],
+      ['GET historical-invoices', listHistoricalRoute(getRequest('/api/historical-invoices'))],
+      ['POST historical-invoices/upload', uploadHistoricalRoute(new Request('http://localhost:3000/api/historical-invoices/upload', { method: 'POST', body: new FormData() }))],
+      ['POST historical-invoices/import', importHistoricalRoute(jsonRequest('/api/historical-invoices/import', { ids: [SOME_ID] }))],
+      ['GET historical-invoices/:id', getHistoricalRoute(getRequest(`/api/historical-invoices/${SOME_ID}`), ctx({ id: SOME_ID }))],
+      ['PATCH historical-invoices/:id', patchHistoricalRoute(jsonRequest(`/api/historical-invoices/${SOME_ID}`, { customerName: 'X' }, 'PATCH'), ctx({ id: SOME_ID }))],
+      ['DELETE historical-invoices/:id', deleteHistoricalRoute(jsonRequest(`/api/historical-invoices/${SOME_ID}`, undefined, 'DELETE'), ctx({ id: SOME_ID }))],
+      ['GET historical-invoices/:id/download', downloadHistoricalRoute(getRequest(`/api/historical-invoices/${SOME_ID}/download`), ctx({ id: SOME_ID }))],
     ];
 
     for (const [label, promise] of calls) {

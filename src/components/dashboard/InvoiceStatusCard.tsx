@@ -1,26 +1,26 @@
 'use client';
 
 import * as React from 'react';
-import { CircleCheck, CircleDashed, CircleSlash, PieChart } from 'lucide-react';
+import { CircleCheck, CircleDashed, CircleSlash, HelpCircle, PieChart } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, EmptyState } from '@/components/ui';
 import { StatusDonut } from '@/components/dashboard/charts';
 import { formatGBP } from '@/lib/money';
 
 /**
- * The three payment states, with their tokens.
+ * The payment states, with their tokens.
  *
- * These are the application's existing definitions, unchanged, and they are
- * mutually exclusive by construction in the aggregation:
+ * Mutually exclusive by construction in `dashboardStats`:
  *
  *   paid           balance due <= 0            -- nothing left to collect
  *   partially paid something received, balance still outstanding
  *   unpaid         nothing received
+ *   unknown        imported historical invoice with incomplete payment info
  *
  * A draft has no invoice number and is not an issued invoice, so it is not
  * counted here; a voided invoice is excluded from the money figures. Both of
  * those are decided server-side, in `dashboardStats`.
  */
-const STATES = [
+const BASE_STATES = [
   {
     key: 'paid' as const,
     label: 'Paid in full',
@@ -41,6 +41,13 @@ const STATES = [
   },
 ];
 
+const UNKNOWN_STATE = {
+  key: 'unknown' as const,
+  label: 'Unknown / Needs review',
+  colour: 'hsl(var(--muted-foreground))',
+  icon: HelpCircle,
+};
+
 /**
  * Invoice payment status: a ring, and a legend that agrees with it.
  *
@@ -54,17 +61,25 @@ export function InvoiceStatusCard({
   paidCount,
   partiallyPaidCount,
   unpaidCount,
+  unknownCount = 0,
   outstandingPence,
   rangeLabel,
 }: {
   paidCount: number;
   partiallyPaidCount: number;
   unpaidCount: number;
+  unknownCount?: number;
   outstandingPence: number;
   rangeLabel: string;
 }) {
-  const counts = { paid: paidCount, part: partiallyPaidCount, unpaid: unpaidCount };
-  const issued = paidCount + partiallyPaidCount + unpaidCount;
+  const counts = {
+    paid: paidCount,
+    part: partiallyPaidCount,
+    unpaid: unpaidCount,
+    unknown: unknownCount,
+  };
+  const states = unknownCount > 0 ? [...BASE_STATES, UNKNOWN_STATE] : BASE_STATES;
+  const issued = paidCount + partiallyPaidCount + unpaidCount + unknownCount;
   const owing = partiallyPaidCount + unpaidCount;
 
   return (
@@ -87,7 +102,7 @@ export function InvoiceStatusCard({
         ) : (
           <>
             <StatusDonut
-              slices={STATES.map((state) => ({
+              slices={states.map((state) => ({
                 label: state.label,
                 count: counts[state.key],
                 colour: state.colour,
@@ -96,7 +111,7 @@ export function InvoiceStatusCard({
             />
 
             <ul className="mt-5 space-y-1">
-              {STATES.map((state) => {
+              {states.map((state) => {
                 const count = counts[state.key];
                 const share = issued > 0 ? Math.round((count / issued) * 100) : 0;
                 const Icon = state.icon;

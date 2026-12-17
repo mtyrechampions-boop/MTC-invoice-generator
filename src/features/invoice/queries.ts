@@ -9,6 +9,11 @@ import type { InvoiceListRow } from './types';
 import type { z } from 'zod';
 import type { invoiceQuerySchema } from '@/lib/validation';
 import { latestDeliveryByInvoice } from '@/features/email/queries';
+import {
+  loadNormalizedImportedHistoricalRecords,
+  monthKeyUTC as reportingMonthKeyUTC,
+  type NormalizedHistoricalRecord,
+} from '@/features/reporting/historical-reporting';
 
 export type InvoiceQuery = z.infer<typeof invoiceQuerySchema>;
 
@@ -30,8 +35,8 @@ function escapeRegex(input: string): string {
  * Most callers want the default order and should not have to say so. Only the
  * history page, which has clickable column headers, passes a sort.
  */
-export type InvoiceListQuery = Omit<InvoiceQuery, 'sort' | 'dir'> &
-  Partial<Pick<InvoiceQuery, 'sort' | 'dir'>>;
+export type InvoiceListQuery = Omit<InvoiceQuery, 'sort' | 'dir' | 'source'> &
+  Partial<Pick<InvoiceQuery, 'sort' | 'dir' | 'source'>>;
 
 export function buildInvoiceFilter(
   query: InvoiceListQuery,
@@ -244,28 +249,239 @@ export async function listInvoices(
   const nameById = new Map(creators.map((u) => [String(u._id), u.name]));
 
   return {
-    rows: docs.map((d) => ({
-      id: String(d._id),
-      invoiceNumber: d.invoiceNumber ?? null,
-      invoiceNumberLabel: invoiceNumberLabel(d),
-      invoiceDateISO: new Date(d.invoiceDate).toISOString(),
-      customerName: d.customerDetails?.name ?? '',
-      registrationNumber: d.vehicleDetails?.registrationNumber ?? '',
-      totalAmountPence: d.totalAmountPence,
-      amountPaidPence: d.amountPaidPence,
-      balanceDuePence: d.balanceDuePence,
-      status: d.status as 'draft' | 'finalised' | 'void',
-      createdAtISO: new Date(d.createdAt as unknown as Date).toISOString(),
-      hasPdf: Boolean(d.pdfFileId || d.pdfStorage?.publicId),
-      customerEmail: d.customerDetails?.email ?? '',
-      emailStatus: deliveries.get(String(d._id))?.status ?? null,
-      createdByName: nameById.get(String(d.createdBy)) ?? 'Unknown',
-      createdById: String(d.createdBy),
-      updatedAtISO: new Date((d.updatedAt ?? d.createdAt) as unknown as Date).toISOString(),
-      canDelete: canDeleteRow(d.status as string, String(d.createdBy), viewer),
-      canEdit: canEditRow(d.status as string, String(d.createdBy), viewer),
-      canCorrect: canCorrectRow(d.status as string, viewer),
-    })),
+    rows: docs.map((d) => {
+      const paymentStatus =
+        d.balanceDuePence <= 0 && d.totalAmountPence > 0
+          ? ('paid' as const)
+          : d.amountPaidPence > 0
+            ? ('partially-paid' as const)
+            : d.totalAmountPence === 0 && d.balanceDuePence <= 0
+              ? ('paid' as const)
+              : ('unpaid' as const);
+      return {
+        id: String(d._id),
+        source: 'generated' as const,
+        invoiceNumber: d.invoiceNumber ?? null,
+        invoiceNumberLabel: invoiceNumberLabel(d),
+        invoiceDateISO: new Date(d.invoiceDate).toISOString(),
+        hasValidInvoiceDate: true,
+        customerName: d.customerDetails?.name ?? '',
+        registrationNumber: d.vehicleDetails?.registrationNumber ?? '',
+        totalAmountPence: d.totalAmountPence,
+        amountPaidPence: d.amountPaidPence,
+        balanceDuePence: d.balanceDuePence,
+        status: d.status as 'draft' | 'finalised' | 'void',
+        paymentStatus,
+        createdAtISO: new Date(d.createdAt as unknown as Date).toISOString(),
+        hasPdf: Boolean(d.pdfFileId || d.pdfStorage?.publicId),
+        customerEmail: d.customerDetails?.email ?? '',
+        emailStatus: deliveries.get(String(d._id))?.status ?? null,
+        createdByName: nameById.get(String(d.createdBy)) ?? 'Unknown',
+        createdById: String(d.createdBy),
+        updatedAtISO: new Date((d.updatedAt ?? d.createdAt) as unknown as Date).toISOString(),
+        canDelete: canDeleteRow(d.status as string, String(d.createdBy), viewer),
+        canEdit: canEditRow(d.status as string, String(d.createdBy), viewer),
+        canCorrect: canCorrectRow(d.status as string, viewer),
+      };
+    }),
+    total,
+    page: query.page,
+    pageSize: query.pageSize,
+    pageCount: Math.max(1, Math.ceil(total / query.pageSize)),
+  };
+}
+
+function buildDateWindowFromQuery(query: InvoiceListQuery): { $gte?: Date; $lte?: Date } {
+  const dateFilter: { $gte?: Date; $lte?: Date } = {};
+  if (query.from) dateFilter.$gte = new Date(`${query.from}T00:00:00.000Z`);
+  if (query.to) dateFilter.$lte = new Date(`${query.to}T23:59:59.999Z`);
+  if (query.year && query.month) {
+    dateFilter.$gte = new Date(Date.UTC(query.year, query.month - 1, 1));
+    dateFilter.$lte = new Date(Date.UTC(query.year, query.month, 0, 23, 59, 59, 999));
+  } else if (query.year) {
+    dateFilter.$gte = new Date(Date.UTC(query.year, 0, 1));
+    dateFilter.$lte = new Date(Date.UTC(query.year, 11, 31, 23, 59, 59, 999));
+  } else if (query.month) {
+    const y = new Date().getUTCFullYear();
+    dateFilter.$gte = new Date(Date.UTC(y, query.month - 1, 1));
+    dateFilter.$lte = new Date(Date.UTC(y, query.month, 0, 23, 59, 59, 999));
+  }
+  return dateFilter;
+}
+
+function matchesHistoricalQuery(
+  rec: NormalizedHistoricalRecord,
+  query: InvoiceListQuery,
+  viewerId?: string,
+): boolean {
+  if (query.source === 'generated') return false;
+  if (query.status === 'draft' || query.status === 'void') return false;
+  if (query.mine && viewerId && rec.createdById !== viewerId) return false;
+
+  const search = query.search?.trim();
+  if (search) {
+    const lower = search.toLowerCase();
+    const noHash = lower.replace(/^#/, '');
+    const regNeedle = lower.replace(/\s+/g, '');
+    const numMatch =
+      (rec.invoiceNumber ?? '').toLowerCase().replace(/^#/, '').includes(noHash) ||
+      (rec.invoiceNumberNumeric !== null && String(rec.invoiceNumberNumeric) === noHash);
+    const custMatch = rec.customerName.toLowerCase().includes(lower);
+    const regMatch = rec.vehicleRegistration.toLowerCase().replace(/\s+/g, '').includes(regNeedle);
+    if (!numMatch && !custMatch && !regMatch) return false;
+  }
+
+  const window = buildDateWindowFromQuery(query);
+  if (window.$gte || window.$lte) {
+    if (!rec.invoiceDate) return false;
+    if (window.$gte && rec.invoiceDate < window.$gte) return false;
+    if (window.$lte && rec.invoiceDate > window.$lte) return false;
+  }
+
+  switch (query.payment) {
+    case 'paid':
+      return rec.paymentStatus === 'paid';
+    case 'partially-paid':
+      return rec.paymentStatus === 'partially-paid';
+    case 'outstanding':
+      return rec.paymentStatus === 'unpaid' || rec.paymentStatus === 'partially-paid';
+    default:
+      return true;
+  }
+}
+
+function compareRows(
+  a: InvoiceListRow,
+  b: InvoiceListRow,
+  sort: InvoiceQuery['sort'],
+  dir: InvoiceQuery['dir'],
+): number {
+  const mult = dir === 'asc' ? 1 : -1;
+
+  if (sort === 'date') {
+    const aValid = a.hasValidInvoiceDate !== false;
+    const bValid = b.hasValidInvoiceDate !== false;
+    if (aValid !== bValid) return aValid ? -1 : 1;
+    const diff = new Date(a.invoiceDateISO).getTime() - new Date(b.invoiceDateISO).getTime();
+    if (diff !== 0) return diff * mult;
+    const numDiff = (a.invoiceNumber ?? 0) - (b.invoiceNumber ?? 0);
+    if (numDiff !== 0) return numDiff * mult;
+  } else if (sort === 'number') {
+    const diff = (a.invoiceNumber ?? -1) - (b.invoiceNumber ?? -1);
+    if (diff !== 0) return diff * mult;
+  } else if (sort === 'customer') {
+    const diff = a.customerName.localeCompare(b.customerName);
+    if (diff !== 0) return diff * mult;
+  } else if (sort === 'total') {
+    const diff = a.totalAmountPence - b.totalAmountPence;
+    if (diff !== 0) return diff * mult;
+  } else if (sort === 'balance') {
+    const diff = a.balanceDuePence - b.balanceDuePence;
+    if (diff !== 0) return diff * mult;
+  } else if (sort === 'status') {
+    const rank = (r: InvoiceListRow) =>
+      r.status === 'void'
+        ? 4
+        : r.status === 'draft'
+          ? 3
+          : r.paymentStatus === 'unpaid'
+            ? 2
+            : r.paymentStatus === 'partially-paid'
+              ? 1
+              : 0;
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff * mult;
+  } else if (sort === 'created' || sort === 'updated') {
+    const aTime = new Date(sort === 'updated' ? a.updatedAtISO : a.createdAtISO).getTime();
+    const bTime = new Date(sort === 'updated' ? b.updatedAtISO : b.createdAtISO).getTime();
+    if (aTime !== bTime) return (aTime - bTime) * mult;
+  }
+
+  return b.id.localeCompare(a.id);
+}
+
+/**
+ * Unified Invoice History query: combines live generated invoices and
+ * imported historical invoices into a single sorted, paginated list keyed on
+ * each invoice's original invoice date without merging the underlying storage.
+ */
+export async function listUnifiedInvoices(
+  query: InvoiceListQuery,
+  viewerId?: string,
+  viewer?: { id: string; role: 'superadmin' | 'employee' },
+): Promise<InvoicePage> {
+  await connectToDatabase();
+  const sort = query.sort ?? 'date';
+  const dir = query.dir ?? 'desc';
+  const limitUpToPage = query.page * query.pageSize;
+
+  const includeGenerated = query.source !== 'historical';
+  const includeHistorical =
+    query.source !== 'generated' && query.status !== 'draft' && query.status !== 'void';
+
+  const [genPage, allHistorical] = await Promise.all([
+    includeGenerated
+      ? listInvoices({ ...query, page: 1, pageSize: limitUpToPage }, viewerId, viewer)
+      : Promise.resolve<InvoicePage>({
+          rows: [],
+          total: 0,
+          page: 1,
+          pageSize: query.pageSize,
+          pageCount: 1,
+        }),
+    includeHistorical ? loadNormalizedImportedHistoricalRecords() : Promise.resolve([]),
+  ]);
+
+  const matchingHistorical = allHistorical.filter((rec) =>
+    matchesHistoricalQuery(rec, query, viewerId),
+  );
+
+  const histUploaderIds = [
+    ...new Set(matchingHistorical.map((r) => r.createdById).filter(Boolean)),
+  ];
+  const histUploaders =
+    histUploaderIds.length > 0
+      ? await User.find({ _id: { $in: histUploaderIds } }).select('name').lean()
+      : [];
+  const histNameById = new Map(histUploaders.map((u) => [String(u._id), u.name]));
+
+  const historicalRows: InvoiceListRow[] = matchingHistorical.map((rec) => ({
+    id: rec.id,
+    source: 'historical',
+    invoiceNumber: rec.invoiceNumberNumeric,
+    invoiceNumberLabel: rec.invoiceNumber ?? (rec.invoiceNumberNumeric ? `#${rec.invoiceNumberNumeric}` : 'Undated'),
+    invoiceDateISO: (rec.invoiceDate ?? rec.uploadedAt).toISOString(),
+    hasValidInvoiceDate: rec.hasValidInvoiceDate,
+    customerName: rec.customerName,
+    registrationNumber: rec.vehicleRegistration,
+    totalAmountPence: rec.totalAmountPence ?? 0,
+    amountPaidPence: rec.amountPaidPence ?? 0,
+    balanceDuePence: rec.balanceDuePence ?? 0,
+    status: 'finalised',
+    paymentStatus: rec.paymentStatus,
+    conflictReason: rec.conflictReason,
+    originalFilename: rec.originalFilename,
+    createdAtISO: rec.uploadedAt.toISOString(),
+    hasPdf: true,
+    customerEmail: rec.customerEmail,
+    emailStatus: null,
+    createdByName: histNameById.get(rec.createdById) ?? 'Unknown',
+    createdById: rec.createdById,
+    updatedAtISO: rec.uploadedAt.toISOString(),
+    canDelete: false,
+    canEdit: false,
+    canCorrect: false,
+  }));
+
+  const merged = [...genPage.rows, ...historicalRows];
+  merged.sort((a, b) => compareRows(a, b, sort, dir));
+
+  const start = (query.page - 1) * query.pageSize;
+  const pageRows = merged.slice(start, start + query.pageSize);
+  const total = genPage.total + matchingHistorical.length;
+
+  return {
+    rows: pageRows,
     total,
     page: query.page,
     pageSize: query.pageSize,
@@ -317,11 +533,14 @@ function monthKeyUTC(date: Date): string {
 }
 
 export interface DashboardStats {
-  /** Finalised invoices only -- the same population the money totals cover. */
+  /** Finalised generated + eligible historical invoices combined. */
   totalInvoices: number;
+  generatedInvoices: number;
+  historicalInvoices: number;
+  historicalConflictCount: number;
   totalDrafts: number;
   totalVoided: number;
-  /** Every invoice record of any status, so the figures above can be reconciled. */
+  /** Every invoice record of any status (including eligible historical archive rows). */
   totalRecords: number;
   totalInvoicedPence: number;
   /**
@@ -339,11 +558,13 @@ export interface DashboardStats {
   totalOutstandingPence: number;
   invoicesThisMonth: number;
   invoicedThisMonthPence: number;
-  /** Payment state, finalised invoices only. The three are mutually exclusive. */
+  /** Payment state across issued invoices. Mutually exclusive. */
   paidCount: number;
   partiallyPaidCount: number;
   unpaidCount: number;
-  /** Most recent months first, finalised invoices only. */
+  /** Historical invoices with valid date/archive state whose payment details require review. */
+  unknownStatusCount: number;
+  /** Most recent months first, issued invoices combined. */
   monthly: MonthlyStat[];
   /** The period every figure above covers, so the UI can label it honestly. */
   rangeKey: DashboardRangeKey;
@@ -391,7 +612,7 @@ export async function dashboardStats(
     ? { deletedAt: null, invoiceDate: { $gte: rangeStart } }
     : { deletedAt: null };
 
-  const [totals, monthly, series, payment, draftCount, voidCount, totalRecords, earliest] =
+  const [totals, monthly, series, payment, draftCount, voidCount, totalRecords, earliest, historicalAll] =
     await Promise.all([
     Invoice.aggregate<{
       _id: null;
@@ -469,26 +690,103 @@ export async function dashboardStats(
           .sort({ invoiceDate: 1 })
           .select('invoiceDate')
           .lean(),
+    loadNormalizedImportedHistoricalRecords(),
   ]);
 
   const t = totals[0];
   const m = monthly[0];
   const byState = new Map(payment.map((p) => [p._id, p.count]));
 
+  // Include non-conflicting imported historical records grouped strictly by original invoiceDate.
+  let historicalConflictCount = 0;
+  let historicalInWindowCount = 0;
+  let historicalInvoicedPence = 0;
+  let historicalPaidPence = 0;
+  let historicalOutstandingPence = 0;
+  let historicalThisMonthCount = 0;
+  let historicalThisMonthInvoiced = 0;
+  let histPaidCount = 0;
+  let histPartCount = 0;
+  let histUnpaidCount = 0;
+  let histUnknownCount = 0;
+  let earliestHistoricalDate: Date | null = null;
+
+  const found = new Map(
+    series.map((row) => [
+      row._id,
+      { count: row.count, invoiced: row.invoiced, paid: row.paid },
+    ]),
+  );
+
+  for (const rec of historicalAll) {
+    if (rec.hasCollisionConflict) {
+      historicalConflictCount += 1;
+      continue;
+    }
+    if (!rec.hasValidInvoiceDate || !rec.invoiceDate) {
+      // Undated historical records are flagged for review and excluded from time-windowed analytics.
+      continue;
+    }
+    if (!earliestHistoricalDate || rec.invoiceDate < earliestHistoricalDate) {
+      earliestHistoricalDate = rec.invoiceDate;
+    }
+    if (rangeStart && rec.invoiceDate < rangeStart) {
+      continue;
+    }
+
+    historicalInWindowCount += 1;
+    const invPence = rec.totalAmountPence ?? 0;
+    const paidPence = rec.amountPaidPence ?? 0;
+    const outPence = rec.balanceDuePence !== null ? Math.max(0, rec.balanceDuePence) : 0;
+
+    if (rec.totalAmountPence !== null) {
+      historicalInvoicedPence += invPence;
+    }
+    if (rec.amountPaidPence !== null) {
+      historicalPaidPence += paidPence;
+    }
+    if (rec.balanceDuePence !== null) {
+      historicalOutstandingPence += outPence;
+    }
+
+    if (rec.invoiceDate >= monthStart) {
+      historicalThisMonthCount += 1;
+      if (rec.totalAmountPence !== null) {
+        historicalThisMonthInvoiced += invPence;
+      }
+    }
+
+    if (rec.paymentStatus === 'paid') histPaidCount += 1;
+    else if (rec.paymentStatus === 'partially-paid') histPartCount += 1;
+    else if (rec.paymentStatus === 'unpaid') histUnpaidCount += 1;
+    else histUnknownCount += 1;
+
+    const mKey = reportingMonthKeyUTC(rec.invoiceDate);
+    const bucket = found.get(mKey) ?? { count: 0, invoiced: 0, paid: 0 };
+    bucket.count += 1;
+    if (rec.totalAmountPence !== null) bucket.invoiced += invPence;
+    if (rec.amountPaidPence !== null) bucket.paid += paidPence;
+    found.set(mKey, bucket);
+  }
+
   /**
    * The months the chart plots, oldest first, with the empty ones filled in. A
    * month with no invoices is a real and useful reading, and leaving it out
    * would silently compress the axis and misrepresent the shape of the series.
    */
-  const found = new Map(series.map((row) => [row._id, row]));
+  const earliestOverall = (() => {
+    const g = earliest?.invoiceDate ? new Date(earliest.invoiceDate) : null;
+    if (g && earliestHistoricalDate) return g < earliestHistoricalDate ? g : earliestHistoricalDate;
+    return g ?? earliestHistoricalDate;
+  })();
+
   let spanMonths: number;
   if (range.months !== null) {
     spanMonths = range.months;
-  } else if (earliest?.invoiceDate) {
-    const from = new Date(earliest.invoiceDate);
+  } else if (earliestOverall) {
     spanMonths =
-      (now.getUTCFullYear() - from.getUTCFullYear()) * 12 +
-      (now.getUTCMonth() - from.getUTCMonth()) +
+      (now.getUTCFullYear() - earliestOverall.getUTCFullYear()) * 12 +
+      (now.getUTCMonth() - earliestOverall.getUTCMonth()) +
       1;
   } else {
     spanMonths = 1;
@@ -507,21 +805,27 @@ export async function dashboardStats(
     });
   }
 
+  const generatedInvoices = t?.count ?? 0;
+
   return {
-    totalInvoices: t?.count ?? 0,
+    totalInvoices: generatedInvoices + historicalInWindowCount,
+    generatedInvoices,
+    historicalInvoices: historicalInWindowCount,
+    historicalConflictCount,
     totalDrafts: draftCount,
     totalVoided: voidCount,
-    totalRecords,
-    totalInvoicedPence: t?.invoiced ?? 0,
-    totalNetPence: t?.net ?? 0,
+    totalRecords: totalRecords + historicalInWindowCount,
+    totalInvoicedPence: (t?.invoiced ?? 0) + historicalInvoicedPence,
+    totalNetPence: (t?.net ?? 0) + historicalInvoicedPence,
     totalVatPence: t?.vat ?? 0,
-    totalPaidPence: t?.paid ?? 0,
-    totalOutstandingPence: t?.outstanding ?? 0,
-    invoicesThisMonth: m?.count ?? 0,
-    invoicedThisMonthPence: m?.invoiced ?? 0,
-    paidCount: byState.get('paid') ?? 0,
-    partiallyPaidCount: byState.get('partially-paid') ?? 0,
-    unpaidCount: byState.get('unpaid') ?? 0,
+    totalPaidPence: (t?.paid ?? 0) + historicalPaidPence,
+    totalOutstandingPence: (t?.outstanding ?? 0) + historicalOutstandingPence,
+    invoicesThisMonth: (m?.count ?? 0) + historicalThisMonthCount,
+    invoicedThisMonthPence: (m?.invoiced ?? 0) + historicalThisMonthInvoiced,
+    paidCount: (byState.get('paid') ?? 0) + histPaidCount,
+    partiallyPaidCount: (byState.get('partially-paid') ?? 0) + histPartCount,
+    unpaidCount: (byState.get('unpaid') ?? 0) + histUnpaidCount,
+    unknownStatusCount: histUnknownCount,
     // Oldest first: a chart reads left to right, and the UI reverses it for the
     // table beneath, which reads most recent first.
     monthly: filled,
@@ -571,6 +875,11 @@ const ACTION_LABELS: Record<string, string> = {
   'invoice.restore': 'restored a deleted invoice',
   'settings.update': 'updated the company settings',
   'settings.calculation-rule-confirm': 'confirmed the invoice calculation rule',
+  'historical-invoice.upload': 'uploaded a historical invoice PDF',
+  'historical-invoice.import': 'imported historical invoices',
+  'historical-invoice.update': 'updated historical invoice metadata',
+  'historical-invoice.delete': 'deleted a historical invoice record',
+  'historical-invoice.pdf-download': 'downloaded a historical invoice PDF',
 };
 
 /**

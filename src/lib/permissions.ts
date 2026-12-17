@@ -65,7 +65,12 @@ export type Permission =
   | 'customer:archive'
   | 'settings:read'
   | 'settings:update'
-  | 'user:manage';
+  | 'user:manage'
+  | 'historical-invoice:read'
+  | 'historical-invoice:upload'
+  | 'historical-invoice:update'
+  | 'historical-invoice:delete'
+  | 'historical-invoice:download';
 
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   superadmin: [
@@ -89,6 +94,11 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'settings:read',
     'settings:update',
     'user:manage',
+    'historical-invoice:read',
+    'historical-invoice:upload',
+    'historical-invoice:update',
+    'historical-invoice:delete',
+    'historical-invoice:download',
   ],
   employee: [
     'invoice:create',
@@ -104,6 +114,9 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'customer:create',
     'customer:update',
     'settings:read',
+    'historical-invoice:read',
+    'historical-invoice:upload',
+    'historical-invoice:download',
   ],
 };
 

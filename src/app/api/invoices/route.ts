@@ -2,7 +2,7 @@ import { route, parseBody, parseQuery, ok } from '@/lib/api';
 import { invoiceDraftSchema, invoiceQuerySchema } from '@/lib/validation';
 import { requirePermission } from '@/lib/permissions';
 import { createDraft } from '@/features/invoice/service';
-import { listInvoices } from '@/features/invoice/queries';
+import { listInvoices, listUnifiedInvoices } from '@/features/invoice/queries';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,11 @@ export const dynamic = 'force-dynamic';
 export const GET = route(async (request) => {
   const user = await requirePermission('invoice:read-own');
   const query = parseQuery(request, invoiceQuerySchema);
-  const page = await listInvoices(query, user.id, user);
+  const url = new URL(request.url);
+  const includeHistorical = url.searchParams.get('includeHistorical') === '1';
+  const page = includeHistorical
+    ? await listUnifiedInvoices(query, user.id, user)
+    : await listInvoices(query, user.id, user);
   return ok(page);
 });
 

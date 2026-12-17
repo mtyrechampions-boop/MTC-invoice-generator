@@ -30,6 +30,7 @@ type GridFSFile = mongoose.mongo.GridFSFile;
  */
 
 export const PDF_BUCKET = 'invoicePdfs';
+export const HISTORICAL_PDF_BUCKET = 'historicalInvoicePdfs';
 
 export interface PdfFileMetadata {
   invoiceNumber: number;
@@ -42,11 +43,20 @@ export interface PdfFileMetadata {
   revision: number;
 }
 
-async function bucket(): Promise<GridFSBucket> {
+export interface HistoricalPdfMetadata {
+  originalFilename: string;
+  fileHash: string;
+  fileSize: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  invoiceNumber?: string | null;
+}
+
+async function bucket(bucketName: string = PDF_BUCKET): Promise<GridFSBucket> {
   const conn = await connectToDatabase();
   const db = conn.connection.db;
   if (!db) throw new Error('MongoDB connection has no database handle.');
-  return new GridFSBucket(db, { bucketName: PDF_BUCKET });
+  return new GridFSBucket(db, { bucketName });
 }
 
 /** Store a PDF and return its GridFS file id. */
@@ -292,5 +302,135 @@ export async function deletePdf(
       JSON.stringify({ fileId: id.toHexString(), category: classified.category }),
     );
     throw classified;
+  }
+}
+
+/**
+ * Store a historical invoice PDF in its dedicated `historicalInvoicePdfs` bucket.
+ * Kept logically separate from `invoicePdfs` so historical uploads can never
+ * collide with or overwrite live generated invoice revisions.
+ */
+export async function storeHistoricalPdf(
+  filename: string,
+  data: Buffer,
+  metadata: HistoricalPdfMetadata,
+): Promise<ObjectId> {
+  assertProductionWritesAllowed('gridfs:store-historical-pdf');
+  const gfs = await bucket(HISTORICAL_PDF_BUCKET);
+  return new Promise<ObjectId>((resolve, reject) => {
+    const upload = gfs.openUploadStream(filename, {
+      contentType: 'application/pdf',
+      metadata,
+    });
+    upload.on('error', reject);
+    upload.on('finish', () => resolve(upload.id as ObjectId));
+    Readable.from(data).pipe(upload);
+  });
+}
+
+/** Load an original historical invoice PDF from `historicalInvoicePdfs`. */
+export async function loadHistoricalPdf(fileId: ObjectId | string): Promise<Buffer> {
+  const gfs = await bucket(HISTORICAL_PDF_BUCKET);
+  const id = parseValidObjectId(fileId);
+  const chunks: Buffer[] = [];
+  const stream = gfs.openDownloadStream(id);
+  return new Promise<Buffer>((resolve, reject) => {
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+export async function getHistoricalPdfFileInfo(fileId: ObjectId | string): Promise<GridFSFile | null> {
+  const gfs = await bucket(HISTORICAL_PDF_BUCKET);
+  const id = parseValidObjectId(fileId);
+  const files = await gfs.find({ _id: id }, { limit: 1 }).toArray();
+  return files[0] ?? null;
+}
+
+/**
+ * Safely delete a historical PDF from `historicalInvoicePdfs` while verifying
+ * no other `HistoricalInvoice` record still references it.
+ */
+export async function deleteHistoricalPdf(
+  fileId: ObjectId | string,
+  options?: { excludeHistoricalInvoiceId?: string },
+): Promise<GridFsDeleteOutcome> {
+  assertProductionWritesAllowed('gridfs:delete-historical-pdf');
+  const id = parseValidObjectId(fileId);
+
+  let conn: typeof mongoose;
+  try {
+    conn = await connectToDatabase();
+  } catch (err) {
+    throw classifyGridFsError(err, 'MongoDB connection failed during historical PDF deletion');
+  }
+
+  const db = conn.connection.db;
+  if (!db) {
+    throw new GridFsDeletionError(
+      'connection-failure',
+      'MongoDB connection has no database handle.',
+    );
+  }
+
+  const excludeId =
+    options?.excludeHistoricalInvoiceId && ObjectId.isValid(options.excludeHistoricalInvoiceId)
+      ? new ObjectId(options.excludeHistoricalInvoiceId)
+      : null;
+
+  let referencingDoc: { _id: unknown } | null;
+  try {
+    referencingDoc = await db
+      .collection('historicalinvoices')
+      .findOne(
+        excludeId ? { gridFsFileId: id, _id: { $ne: excludeId } } : { gridFsFileId: id },
+        { projection: { _id: 1 } },
+      );
+  } catch (err) {
+    throw classifyGridFsError(
+      err,
+      'Failed to verify historical invoice references before GridFS deletion',
+    );
+  }
+
+  if (referencingDoc) {
+    return {
+      status: 'skipped-shared-reference',
+      referencingInvoiceId: String(referencingDoc._id),
+    };
+  }
+
+  const gfs = new GridFSBucket(db, { bucketName: HISTORICAL_PDF_BUCKET });
+  let existingFiles: GridFSFile[];
+  try {
+    existingFiles = await gfs.find({ _id: id }, { limit: 1 }).toArray();
+  } catch (err) {
+    throw classifyGridFsError(err, 'Failed to look up historical GridFS file metadata');
+  }
+
+  if (existingFiles.length > 0) {
+    try {
+      await gfs.delete(id);
+      return { status: 'deleted', orphanedChunksRemoved: 0 };
+    } catch (err) {
+      if (!isFileNotFoundError(err)) {
+        throw classifyGridFsError(err, 'Historical GridFS bucket deletion failed');
+      }
+    }
+  }
+
+  const chunksCol = db.collection(`${HISTORICAL_PDF_BUCKET}.chunks`);
+  try {
+    const chunkCount = await chunksCol.countDocuments({ files_id: id });
+    if (chunkCount === 0) return { status: 'already-missing' };
+
+    const deleteResult = await chunksCol.deleteMany({ files_id: id });
+    return {
+      status: 'orphaned-chunks-cleaned',
+      orphanedChunksRemoved: deleteResult.deletedCount ?? chunkCount,
+    };
+  } catch (err) {
+    throw classifyGridFsError(err, 'Failed to clean up orphaned historical GridFS chunks');
   }
 }

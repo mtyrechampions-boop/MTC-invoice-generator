@@ -7,3 +7,4 @@ export { CompanySettings, type CompanySettingsDoc } from './CompanySettings';
 export { AuditLog, type AuditLogDoc, type AuditAction } from './AuditLog';
 export { Session, type SessionDoc } from './Session';
 export { LoginAttempt, type LoginAttemptDoc } from './LoginAttempt';
+export { HistoricalInvoice, type HistoricalInvoiceDoc } from './HistoricalInvoice';

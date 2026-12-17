@@ -5,6 +5,7 @@ import { AuthError } from '@/lib/permissions';
 import { InvoiceServiceError } from '@/features/invoice/service';
 import { CustomerServiceError } from '@/features/customer/service';
 import { EmailServiceError } from '@/features/email/service';
+import { HistoricalInvoiceServiceError } from '@/features/historical-invoice/service';
 import { CalculationError } from '@/features/calculations/engine';
 import { MoneyError } from '@/lib/money';
 import { DatabaseConfigError, DatabaseUnavailableError } from '@/lib/db';
@@ -50,6 +51,13 @@ export function toErrorResponse(err: unknown): NextResponse {
   }
   if (err instanceof EmailServiceError) {
     return fail(err.message, err.status);
+  }
+  if (err instanceof HistoricalInvoiceServiceError) {
+    const body: ApiErrorBody & Record<string, unknown> = {
+      error: err.message,
+      ...(err.details ?? {}),
+    };
+    return NextResponse.json(body, { status: err.status });
   }
   if (err instanceof CalculationError || err instanceof MoneyError) {
     return fail(err.message, 400);

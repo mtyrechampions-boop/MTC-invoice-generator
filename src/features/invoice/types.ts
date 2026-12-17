@@ -82,16 +82,23 @@ export interface InvoiceRenderModel {
 
 export interface InvoiceListRow {
   id: string;
+  /** Distinguish live generated invoices from archived historical uploads. */
+  source?: 'generated' | 'historical';
   invoiceNumber: number | null;
   /** `15-12-26-1035`, `#1024`, or null for a draft. See invoiceNumberLabel(). */
   invoiceNumberLabel: string | null;
   invoiceDateISO: string;
+  hasValidInvoiceDate?: boolean;
   customerName: string;
   registrationNumber: string;
   totalAmountPence: number;
   amountPaidPence: number;
   balanceDuePence: number;
   status: 'draft' | 'finalised' | 'void';
+  /** Explicit payment status; historical rows with missing payment figures are `unknown`. */
+  paymentStatus?: 'paid' | 'partially-paid' | 'unpaid' | 'unknown';
+  conflictReason?: string | null;
+  originalFilename?: string | null;
   createdAtISO: string;
   hasPdf: boolean;
   /**

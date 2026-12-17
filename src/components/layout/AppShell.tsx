@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   FilePlus2,
   History,
+  Archive,
   FileClock,
   Settings,
   Users,
@@ -28,6 +29,12 @@ const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: false },
   { href: '/dashboard/invoices/new', label: 'Create Invoice', icon: FilePlus2, adminOnly: false },
   { href: '/dashboard/history', label: 'Invoice History', icon: History, adminOnly: false },
+  {
+    href: '/dashboard/historical-invoices',
+    label: 'Historical Invoices',
+    icon: Archive,
+    adminOnly: false,
+  },
   { href: '/dashboard/customers', label: 'Customers', icon: Users2, adminOnly: false },
   { href: '/dashboard/drafts', label: 'Draft Invoices', icon: FileClock, adminOnly: false },
   /**

@@ -36,7 +36,7 @@ export function InvoiceFilters({ years }: { years: number[] }) {
     [params, pathname, router],
   );
 
-  const hasFilters = ['search', 'status', 'payment', 'from', 'to', 'month', 'year', 'mine'].some(
+  const hasFilters = ['search', 'status', 'payment', 'source', 'from', 'to', 'month', 'year', 'mine'].some(
     (k) => params.get(k),
   );
 
@@ -140,6 +140,19 @@ export function InvoiceFilters({ years }: { years: number[] }) {
               {y}
             </option>
           ))}
+        </Select>
+      </div>
+
+      <div>
+        <Label htmlFor="source">Source</Label>
+        <Select
+          id="source"
+          value={params.get('source') ?? 'all'}
+          onChange={(e) => apply({ source: e.target.value })}
+        >
+          <option value="all">All invoices</option>
+          <option value="generated">Generated only</option>
+          <option value="historical">Historical only</option>
         </Select>
       </div>
 

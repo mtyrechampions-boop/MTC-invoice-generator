@@ -16,6 +16,12 @@ import type { InvoiceListRow } from '@/features/invoice/types';
 import { appPath } from '@/lib/base-path';
 
 export function StatusBadge({ row }: { row: InvoiceListRow }) {
+  if (row.source === 'historical') {
+    if (row.paymentStatus === 'unknown') return <Badge tone="neutral">Unknown</Badge>;
+    if (row.paymentStatus === 'paid') return <Badge tone="success">Paid</Badge>;
+    if (row.paymentStatus === 'partially-paid') return <Badge tone="warning">Part paid</Badge>;
+    return <Badge tone="info">Outstanding</Badge>;
+  }
   if (row.status === 'void') return <Badge tone="danger">Void</Badge>;
   if (row.status === 'draft') return <Badge tone="neutral">Draft</Badge>;
   if (row.balanceDuePence <= 0 && row.totalAmountPence > 0) {
@@ -25,7 +31,52 @@ export function StatusBadge({ row }: { row: InvoiceListRow }) {
   return <Badge tone="info">Outstanding</Badge>;
 }
 
-function Money({ pence, muted }: { pence: number; muted?: boolean }) {
+function SourceTag({ row }: { row: InvoiceListRow }) {
+  if (row.source === 'historical') {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <Badge tone="neutral" className="text-[10px] px-1.5 py-0">
+          Historical
+        </Badge>
+        {row.conflictReason ? (
+          <Badge tone="warning" className="text-[10px] px-1.5 py-0" title={row.conflictReason}>
+            Conflict
+          </Badge>
+        ) : null}
+      </span>
+    );
+  }
+  return (
+    <Badge tone="info" className="text-[10px] px-1.5 py-0">
+      Generated
+    </Badge>
+  );
+}
+
+function monthGroupKey(row: InvoiceListRow): string {
+  if (row.hasValidInvoiceDate === false) return 'undated';
+  const d = new Date(row.invoiceDateISO);
+  if (Number.isNaN(d.getTime())) return 'undated';
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthGroupLabel(key: string): string {
+  if (key === 'undated') return 'Undated / Needs Review';
+  const [y, m] = key.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2000, (m || 1) - 1, 1));
+  return dt.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function Money({
+  pence,
+  muted,
+  unknown,
+}: {
+  pence: number;
+  muted?: boolean;
+  unknown?: boolean;
+}) {
+  if (unknown) return <span className="text-muted-foreground">—</span>;
   return (
     <span className={`tnum ${muted ? 'text-muted-foreground' : ''}`}>{formatGBP(pence)}</span>
   );
@@ -58,6 +109,31 @@ function RowActions({
   onCorrect: () => void;
   onDelete: () => void;
 }) {
+  if (row.source === 'historical') {
+    return (
+      <div className="flex items-center gap-1">
+        <a
+          href={appPath(`/api/historical-invoices/${row.id}/download?inline=1`)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={ICON_BUTTON}
+          title="View original PDF"
+          aria-label={`View PDF for ${row.invoiceNumberLabel ?? 'historical invoice'}`}
+        >
+          <Eye className="h-4 w-4" />
+        </a>
+        <a
+          href={appPath(`/api/historical-invoices/${row.id}/download`)}
+          className={ICON_BUTTON}
+          title="Download original PDF"
+          aria-label={`Download PDF for ${row.invoiceNumberLabel ?? 'historical invoice'}`}
+        >
+          <Download className="h-4 w-4" />
+        </a>
+      </div>
+    );
+  }
+
   return (
     <div className="flex items-center gap-1">
       <Link
@@ -153,6 +229,8 @@ export function InvoiceTable({
   showUpdatedAt = false,
   sortable = false,
   showEmail = false,
+  showSource = false,
+  groupByMonth = false,
   emptyTitle = 'No invoices yet',
   emptyDescription,
   emptyAction,
@@ -176,6 +254,8 @@ export function InvoiceTable({
    * while glancing at the last eight invoices.
    */
   showEmail?: boolean;
+  showSource?: boolean;
+  groupByMonth?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: React.ReactNode;
@@ -290,98 +370,128 @@ export function InvoiceTable({
     return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
   }
 
+  const totalTableCols =
+    9 + (showUpdatedAt ? 1 : 0) + (showCreatedAt ? 1 : 0) + (showEmail ? 1 : 0);
+
+  const rowHref = (row: InvoiceListRow) =>
+    row.source === 'historical'
+      ? `/dashboard/historical-invoices${row.invoiceNumberLabel ? `?search=${encodeURIComponent(row.invoiceNumberLabel)}` : ''}`
+      : `/dashboard/invoices/${row.id}`;
+
   return (
     <>
       {/* Cards: below md. */}
       <ul className="divide-y divide-border md:hidden">
-        {rows.map((row) => (
-          <li key={row.id} className="px-3 py-3.5 sm:px-5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <Link
-                  href={`/dashboard/invoices/${row.id}`}
-                  className="font-semibold tnum hover:underline"
-                >
-                  {row.invoiceNumberLabel === null ? (
-                    <span className="text-muted-foreground">Draft</span>
-                  ) : (
-                    row.invoiceNumberLabel
-                  )}
-                </Link>
-                <p className="mt-0.5 truncate text-sm">
-                  {row.customerName || <span className="text-muted-foreground">No customer</span>}
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground tnum">
-                  {formatInvoiceDate(row.invoiceDateISO)}
-                  {row.registrationNumber ? (
-                    <>
-                      {' · '}
-                      <span className="font-medium uppercase text-foreground/70">
-                        {row.registrationNumber}
-                      </span>
-                    </>
-                  ) : null}
-                </p>
-              </div>
-              <StatusBadge row={row} />
-            </div>
+        {rows.map((row, idx) => {
+          const mKey = monthGroupKey(row);
+          const showGroupHeader =
+            groupByMonth && (idx === 0 || monthGroupKey(rows[idx - 1]!) !== mKey);
+          return (
+            <React.Fragment key={`${row.source ?? 'generated'}-${row.id}`}>
+              {showGroupHeader ? (
+                <li className="bg-surface-2 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:px-5">
+                  {monthGroupLabel(mKey)}
+                </li>
+              ) : null}
+              <li className="px-3 py-3.5 sm:px-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link href={rowHref(row)} className="font-semibold tnum hover:underline">
+                        {row.invoiceNumberLabel === null ? (
+                          <span className="text-muted-foreground">Draft</span>
+                        ) : (
+                          row.invoiceNumberLabel
+                        )}
+                      </Link>
+                      {showSource ? <SourceTag row={row} /> : null}
+                    </div>
+                    <p className="mt-0.5 truncate text-sm">
+                      {row.customerName || <span className="text-muted-foreground">No customer</span>}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground tnum">
+                      {row.hasValidInvoiceDate === false
+                        ? 'Undated'
+                        : formatInvoiceDate(row.invoiceDateISO)}
+                      {row.registrationNumber ? (
+                        <>
+                          {' · '}
+                          <span className="font-medium uppercase text-foreground/70">
+                            {row.registrationNumber}
+                          </span>
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+                  <StatusBadge row={row} />
+                </div>
 
-            <dl className="mt-3 grid grid-cols-3 gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs">
-              <div>
-                <dt className="text-muted-foreground">Total</dt>
-                <dd className="mt-0.5 font-medium">
-                  <Money pence={row.totalAmountPence} />
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">Paid</dt>
-                <dd className="mt-0.5">
-                  <Money pence={row.amountPaidPence} muted />
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">Balance</dt>
-                <dd className="mt-0.5 font-medium">
-                  <Money pence={row.balanceDuePence} />
-                </dd>
-              </div>
-            </dl>
+                <dl className="mt-3 grid grid-cols-3 gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs">
+                  <div>
+                    <dt className="text-muted-foreground">Total</dt>
+                    <dd className="mt-0.5 font-medium">
+                      <Money pence={row.totalAmountPence} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Paid</dt>
+                    <dd className="mt-0.5">
+                      <Money
+                        pence={row.amountPaidPence}
+                        muted
+                        unknown={row.paymentStatus === 'unknown'}
+                      />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Balance</dt>
+                    <dd className="mt-0.5 font-medium">
+                      <Money
+                        pence={row.balanceDuePence}
+                        unknown={row.paymentStatus === 'unknown'}
+                      />
+                    </dd>
+                  </div>
+                </dl>
 
-            {showEmail && (row.customerEmail || row.emailStatus) ? (
-              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                Email:{' '}
-                <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
-              </p>
-            ) : null}
-
-            {showCreatedAt ? (
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                Created {formatDateTime(row.createdAtISO)} by {row.createdByName}
-                {showUpdatedAt && row.updatedAtISO !== row.createdAtISO ? (
-                  <span className="block">Last edited {formatDateTime(row.updatedAtISO)}</span>
+                {showEmail && row.source !== 'historical' && (row.customerEmail || row.emailStatus) ? (
+                  <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    Email:{' '}
+                    <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
+                  </p>
                 ) : null}
-              </p>
-            ) : null}
 
-            <div className="mt-2 flex items-center justify-end gap-2">
-              <RowActions
-                row={row}
-                busy={busyId === row.id}
-                onDuplicate={() => duplicate(row.id)}
-                onCorrect={() => {
-                  setCorrectError(null);
-                  setCorrectReasonError(null);
-                  setCorrectReason('');
-                  setPendingCorrect(row);
-                }}
-                onDelete={() => {
-                  setDeleteError(null);
-                  setPendingDelete(row);
-                }}
-              />
-            </div>
-          </li>
-        ))}
+                {showCreatedAt ? (
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    {row.source === 'historical' ? 'Uploaded' : 'Created'}{' '}
+                    {formatDateTime(row.createdAtISO)} by {row.createdByName}
+                    {showUpdatedAt && row.updatedAtISO !== row.createdAtISO ? (
+                      <span className="block">Last edited {formatDateTime(row.updatedAtISO)}</span>
+                    ) : null}
+                  </p>
+                ) : null}
+
+                <div className="mt-2 flex items-center justify-end gap-2">
+                  <RowActions
+                    row={row}
+                    busy={busyId === row.id}
+                    onDuplicate={() => duplicate(row.id)}
+                    onCorrect={() => {
+                      setCorrectError(null);
+                      setCorrectReasonError(null);
+                      setCorrectReason('');
+                      setPendingCorrect(row);
+                    }}
+                    onDelete={() => {
+                      setDeleteError(null);
+                      setPendingDelete(row);
+                    }}
+                  />
+                </div>
+              </li>
+            </React.Fragment>
+          );
+        })}
       </ul>
 
       {/* Table: md and up. */}
@@ -435,75 +545,110 @@ export function InvoiceTable({
             </TR>
           </THead>
           <TBody>
-            {rows.map((row) => (
-              <TR key={row.id}>
-                <TD className="font-medium tnum whitespace-nowrap">
-                  <Link href={`/dashboard/invoices/${row.id}`} className="hover:underline">
-                    {row.invoiceNumberLabel === null ? (
-                      <span className="text-muted-foreground">Draft</span>
-                    ) : (
-                      row.invoiceNumberLabel
-                    )}
-                  </Link>
-                </TD>
-                <TD className="tnum whitespace-nowrap">{formatInvoiceDate(row.invoiceDateISO)}</TD>
-                <TD className="max-w-[160px] truncate lg:max-w-[220px]">
-                  {row.customerName || <span className="text-muted-foreground">—</span>}
-                </TD>
-                <TD className="hidden whitespace-nowrap font-medium uppercase lg:table-cell">
-                  {row.registrationNumber || (
-                    <span className="font-normal text-muted-foreground">—</span>
-                  )}
-                </TD>
-                <TD className="text-right">
-                  <Money pence={row.totalAmountPence} />
-                </TD>
-                <TD className="hidden text-right xl:table-cell">
-                  <Money pence={row.amountPaidPence} muted />
-                </TD>
-                <TD className="text-right font-medium">
-                  <Money pence={row.balanceDuePence} />
-                </TD>
-                <TD>
-                  <StatusBadge row={row} />
-                </TD>
-                {showUpdatedAt ? (
-                  <TD className="hidden whitespace-nowrap text-xs text-muted-foreground tnum lg:table-cell">
-                    {formatDateTime(row.updatedAtISO)}
-                  </TD>
-                ) : null}
-                {showCreatedAt ? (
-                  <TD className="hidden whitespace-nowrap text-xs text-muted-foreground xl:table-cell">
-                    {formatDateTime(row.createdAtISO)}
-                    <span className="block">{row.createdByName}</span>
-                  </TD>
-                ) : null}
-                {showEmail ? (
-                  <TD className="hidden whitespace-nowrap lg:table-cell">
-                    <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
-                  </TD>
-                ) : null}
-                <TD>
-                  <div className="flex justify-end">
-                    <RowActions
-                      row={row}
-                      busy={busyId === row.id}
-                      onDuplicate={() => duplicate(row.id)}
-                      onCorrect={() => {
-                        setCorrectError(null);
-                        setCorrectReasonError(null);
-                        setCorrectReason('');
-                        setPendingCorrect(row);
-                      }}
-                      onDelete={() => {
-                        setDeleteError(null);
-                        setPendingDelete(row);
-                      }}
-                    />
-                  </div>
-                </TD>
-              </TR>
-            ))}
+            {rows.map((row, idx) => {
+              const mKey = monthGroupKey(row);
+              const showGroupHeader =
+                groupByMonth && (idx === 0 || monthGroupKey(rows[idx - 1]!) !== mKey);
+              return (
+                <React.Fragment key={`${row.source ?? 'generated'}-${row.id}`}>
+                  {showGroupHeader ? (
+                    <TR className="bg-surface-2 hover:bg-surface-2">
+                      <TD
+                        colSpan={totalTableCols}
+                        className="py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                      >
+                        {monthGroupLabel(mKey)}
+                      </TD>
+                    </TR>
+                  ) : null}
+                  <TR>
+                    <TD className="font-medium tnum whitespace-nowrap">
+                      <div className="flex flex-col items-start gap-0.5">
+                        <Link href={rowHref(row)} className="hover:underline">
+                          {row.invoiceNumberLabel === null ? (
+                            <span className="text-muted-foreground">Draft</span>
+                          ) : (
+                            row.invoiceNumberLabel
+                          )}
+                        </Link>
+                        {showSource ? <SourceTag row={row} /> : null}
+                      </div>
+                    </TD>
+                    <TD className="tnum whitespace-nowrap">
+                      {row.hasValidInvoiceDate === false
+                        ? 'Undated'
+                        : formatInvoiceDate(row.invoiceDateISO)}
+                    </TD>
+                    <TD className="max-w-[160px] truncate lg:max-w-[220px]">
+                      {row.customerName || <span className="text-muted-foreground">—</span>}
+                    </TD>
+                    <TD className="hidden whitespace-nowrap font-medium uppercase lg:table-cell">
+                      {row.registrationNumber || (
+                        <span className="font-normal text-muted-foreground">—</span>
+                      )}
+                    </TD>
+                    <TD className="text-right">
+                      <Money pence={row.totalAmountPence} />
+                    </TD>
+                    <TD className="hidden text-right xl:table-cell">
+                      <Money
+                        pence={row.amountPaidPence}
+                        muted
+                        unknown={row.paymentStatus === 'unknown'}
+                      />
+                    </TD>
+                    <TD className="text-right font-medium">
+                      <Money
+                        pence={row.balanceDuePence}
+                        unknown={row.paymentStatus === 'unknown'}
+                      />
+                    </TD>
+                    <TD>
+                      <StatusBadge row={row} />
+                    </TD>
+                    {showUpdatedAt ? (
+                      <TD className="hidden whitespace-nowrap text-xs text-muted-foreground tnum lg:table-cell">
+                        {formatDateTime(row.updatedAtISO)}
+                      </TD>
+                    ) : null}
+                    {showCreatedAt ? (
+                      <TD className="hidden whitespace-nowrap text-xs text-muted-foreground xl:table-cell">
+                        {formatDateTime(row.createdAtISO)}
+                        <span className="block">{row.createdByName}</span>
+                      </TD>
+                    ) : null}
+                    {showEmail ? (
+                      <TD className="hidden whitespace-nowrap lg:table-cell">
+                        {row.source === 'historical' ? (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        ) : (
+                          <EmailStatusBadge status={emailStatusFor(row.customerEmail, row.emailStatus)} />
+                        )}
+                      </TD>
+                    ) : null}
+                    <TD>
+                      <div className="flex justify-end">
+                        <RowActions
+                          row={row}
+                          busy={busyId === row.id}
+                          onDuplicate={() => duplicate(row.id)}
+                          onCorrect={() => {
+                            setCorrectError(null);
+                            setCorrectReasonError(null);
+                            setCorrectReason('');
+                            setPendingCorrect(row);
+                          }}
+                          onDelete={() => {
+                            setDeleteError(null);
+                            setPendingDelete(row);
+                          }}
+                        />
+                      </div>
+                    </TD>
+                  </TR>
+                </React.Fragment>
+              );
+            })}
           </TBody>
         </Table>
       </div>

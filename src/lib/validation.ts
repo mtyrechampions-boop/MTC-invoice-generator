@@ -298,6 +298,7 @@ export const invoiceQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   status: z.enum(['all', 'draft', 'finalised', 'void']).default('all'),
   payment: z.enum(['all', 'paid', 'partially-paid', 'outstanding']).default('all'),
+  source: z.enum(['all', 'generated', 'historical']).default('all').catch('all'),
   from: dateOnly.optional(),
   to: dateOnly.optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),

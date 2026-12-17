@@ -39,6 +39,12 @@ export const AUDIT_ACTIONS = [
   'vehicle.archive',
   'settings.update',
   'settings.calculation-rule-confirm',
+  'historical-invoice.upload',
+  'historical-invoice.import',
+  'historical-invoice.update',
+  'historical-invoice.delete',
+  'historical-invoice.pdf-download',
+  'historical-invoice.pdf-cleanup-failed',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

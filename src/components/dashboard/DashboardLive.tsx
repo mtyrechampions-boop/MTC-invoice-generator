@@ -31,6 +31,7 @@ import { MonthlyInvoicingCard } from '@/components/dashboard/MonthlyInvoicingCar
 import { InvoiceStatusCard } from '@/components/dashboard/InvoiceStatusCard';
 import { formatGBP } from '@/lib/money';
 import { formatDateTime, cn } from '@/lib/utils';
+import { useDashboardAndHistorySync } from '@/lib/dashboard-sync';
 import type { DashboardStats, ActivityEntry, DashboardRangeKey } from '@/features/invoice/queries';
 import type { InvoiceListRow } from '@/features/invoice/types';
 import { appPath } from '@/lib/base-path';
@@ -146,6 +147,10 @@ export function DashboardLive({
     setRange(key);
     void refresh(key, true);
   }
+
+  useDashboardAndHistorySync(() => {
+    void refresh(range, false);
+  });
 
   const { stats, recent, activity, canViewActivity } = data;
   const nothingYet = stats.totalRecords === 0 && stats.rangeKey === 'all';
@@ -284,6 +289,9 @@ export function DashboardLive({
             <>
               {stats.rangeLabel} ·{' '}
               {[
+                stats.historicalInvoices > 0
+                  ? `${stats.generatedInvoices} generated · ${stats.historicalInvoices} historical`
+                  : null,
                 `${stats.totalDrafts} draft${stats.totalDrafts === 1 ? '' : 's'}`,
                 stats.totalVoided > 0 ? `${stats.totalVoided} void` : null,
                 `${stats.invoicesThisMonth} this month`,
@@ -308,6 +316,7 @@ export function DashboardLive({
           paidCount={stats.paidCount}
           partiallyPaidCount={stats.partiallyPaidCount}
           unpaidCount={stats.unpaidCount}
+          unknownCount={stats.unknownStatusCount}
           outstandingPence={stats.totalOutstandingPence}
           rangeLabel={stats.rangeLabel}
         />

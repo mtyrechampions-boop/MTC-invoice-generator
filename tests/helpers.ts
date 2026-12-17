@@ -9,6 +9,7 @@ import { LoginAttempt } from '@/models/LoginAttempt';
 import { Customer } from '@/models/Customer';
 import { Vehicle } from '@/models/Vehicle';
 import { EmailDelivery } from '@/models/EmailDelivery';
+import { HistoricalInvoice } from '@/models/HistoricalInvoice';
 import type { CalculationRuleId } from '@/features/calculations/engine';
 import { InitialSetup } from '@/models/InitialSetup';
 import { hashPassword } from '@/lib/auth';
@@ -30,6 +31,7 @@ export async function resetDatabase(): Promise<void> {
     Customer.deleteMany({}),
     Vehicle.deleteMany({}),
     EmailDelivery.deleteMany({}),
+    HistoricalInvoice.deleteMany({}),
     // The setup latch has to go too, or registration would stay closed for
     // every test after the first one that completes it.
     InitialSetup.deleteMany({}),
