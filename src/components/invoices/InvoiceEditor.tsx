@@ -1192,7 +1192,7 @@ export function InvoiceEditor({ initial }: { initial: EditorInitial }) {
                       <th className="w-[22%] px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Part number</th>
                       <th className="px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Description</th>
                       <th className="w-24 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quantity</th>
-                      <th className="w-28 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Price</th>
+                      <th className="w-28 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Price (£)</th>
                       {showsVat ? (
                         <th className="w-24 px-2 py-2 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">VAT %</th>
                       ) : null}

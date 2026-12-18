@@ -28,6 +28,14 @@ function toMoneyInput(val: number | null): string {
   return val.toFixed(2);
 }
 
+function currencySymbol(code: string | null | undefined): string {
+  const c = (code ?? 'GBP').trim().toUpperCase();
+  if (!c || c === 'GBP') return '£';
+  if (c === 'USD') return '$';
+  if (c === 'EUR') return '€';
+  return c;
+}
+
 export function HistoricalMetadataDialog({
   record,
   mode,
@@ -192,19 +200,19 @@ export function HistoricalMetadataDialog({
           </div>
           <div className="grid grid-cols-3 gap-3 rounded-md border border-border bg-surface-2 p-3 sm:col-span-2">
             <div>
-              <p className="text-xs text-muted-foreground">Total ({record.currency})</p>
+              <p className="text-xs text-muted-foreground">Total ({currencySymbol(record.currency)})</p>
               <p className="mt-0.5 font-semibold tnum">
                 {record.totalAmountPence !== null ? formatGBP(record.totalAmountPence) : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Amount Paid</p>
+              <p className="text-xs text-muted-foreground">Amount Paid ({currencySymbol(record.currency)})</p>
               <p className="mt-0.5 font-semibold tnum">
                 {record.amountPaidPence !== null ? formatGBP(record.amountPaidPence) : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Balance Due</p>
+              <p className="text-xs text-muted-foreground">Balance Due ({currencySymbol(record.currency)})</p>
               <p className="mt-0.5 font-semibold tnum">
                 {record.balanceDuePence !== null ? formatGBP(record.balanceDuePence) : '—'}
               </p>
@@ -371,7 +379,7 @@ export function HistoricalMetadataDialog({
 
         <div className="grid gap-3 sm:grid-cols-4">
           <div>
-            <Label htmlFor="hist-total">Total ({currency})</Label>
+            <Label htmlFor="hist-total">Total ({currencySymbol(currency)})</Label>
             <Input
               id="hist-total"
               value={totalAmount}
@@ -382,7 +390,7 @@ export function HistoricalMetadataDialog({
             <FieldError>{fields.totalAmount}</FieldError>
           </div>
           <div>
-            <Label htmlFor="hist-paid">Amount Paid</Label>
+            <Label htmlFor="hist-paid">Amount Paid ({currencySymbol(currency)})</Label>
             <Input
               id="hist-paid"
               value={amountPaid}
@@ -392,7 +400,7 @@ export function HistoricalMetadataDialog({
           </div>
           <div>
             <div className="flex items-center justify-between">
-              <Label htmlFor="hist-due">Balance Due</Label>
+              <Label htmlFor="hist-due">Balance Due ({currencySymbol(currency)})</Label>
               <button
                 type="button"
                 onClick={autoBalance}
